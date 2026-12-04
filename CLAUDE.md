@@ -31,7 +31,11 @@ Never `python3` (a Microsoft Store stub that exits 0 silently) and never bare `r
   runs tells the user what it is doing while it runs: a line when each step starts and ends,
   and a counter (`Write-Progress` or `n / total`) in any loop longer than a few seconds; a
   silent window is never left to the user. (user, 2026-11-09)
-- **Copy and verify before anything irreversible.** A failed or unverified copy aborts. (B-08)
+- **Copy and verify before anything irreversible.** A failed or unverified copy aborts. The one
+  exception is the cleanup catalogue (`skills/ush-files/data/cleanup.json`): its blocks delete
+  working files (temporary files, update downloads and caches, error reports, crash dumps, the
+  recycle bin) without a copy, only after the user approves the list, and each says it cannot be
+  undone. (B-08, user 2026-12-04)
 - **The script counts, the model judges.** No "this is a problem" threshold in code. Scripts
   classify only by explicit data files (known-noise list, settings catalogue). (B-08)
 - **The model never reads raw command output.** Scripts return a JSON summary on stdout and a
@@ -46,7 +50,10 @@ Never `python3` (a Microsoft Store stub that exits 0 silently) and never bare `r
 - **Tests never touch the machine.** No registry, service or log writes; no live queries. (B-08)
 - **Test data is written, not recorded.** Fixtures are invented from scratch with real field
   shapes; nothing captured from this machine goes into the repository. (B-08)
-- **Nothing leaves the machine.** Only `ush-advice` reaches the network, with general queries only. (B-08)
+- **Only what a skill needs leaves the machine.** Only `ush-advice` reaches the network, and it sends
+  only what the lookup needs to work or to solve the problem: general queries and the names (and
+  versions) of installed packages; never a machine name, account name, SID, SSID, MAC address,
+  profile path, serial number or file path. (B-08, user 2026-12-04)
 - **Every recommendation carries** its risk level, the evidence, the permissions it needs and
   its rollback. (B-08)
 - **Code, identifiers, comments, `SKILL.md` and skill docs in English.** Reports and messages to
