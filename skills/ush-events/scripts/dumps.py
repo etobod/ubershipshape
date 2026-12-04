@@ -51,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).absolute().parents[2] / "ush-common" / "sc
 
 import datadir
 import dumpfiles
+import progress
 from dumpfiles import describe, iso
 
 MACHINE_FUNCTIONS = ("read_value", "list_dir", "stat", "open_file", "copy", "remove",
@@ -302,10 +303,15 @@ def main(argv=None, read_value=None, list_dir=None, stat=None, open_file=None,
         return 1
 
     ok = inventory["status"] != "unreadable"
-    for entry in inventory["files"]:
+    total = len(inventory["files"])
+    for number, entry in enumerate(inventory["files"], 1):
+        progress.step(f"dump {number} / {total}: copying and verifying ...")
         done = copy_one(entry, dumps_dir, given, now)
         result = done["result"]
         output["results"].append(result)
+        outcome = (result["status"].replace("_", " ") if result["verified"]
+                   else "not copied or not verified")
+        progress.step(f"dump {number} / {total}: {outcome}")
         if done["manifest"] is not None:
             # The entry naming the verified copy is on disk before any removal.
             try:
@@ -318,7 +324,10 @@ def main(argv=None, read_value=None, list_dir=None, stat=None, open_file=None,
                 print(json.dumps(output, ensure_ascii=True, indent=1))
                 return 1
             if args.delete_source and result["verified"]:
+                progress.step(f"dump {number} / {total}: checking and deleting the source ...")
                 _delete_source(result, given)
+                progress.step(f"dump {number} / {total}: source "
+                              + ("deleted" if result["source_deleted"] else "kept"))
                 # Rewrite only this run's own entry; every other entry stays unchanged.
                 try:
                     store_entry(manifest_path, _manifest_entry(result, entry, now),

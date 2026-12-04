@@ -75,6 +75,7 @@ Ask in your own words, in any language. Claude picks the skill:
 | "what is eating my memory? what listens on the network?" | `ush-processes` |
 | "where did my disk space go? what can I clean up?" | `ush-files` |
 | "is Windows up to date? is there a newer BIOS?" | `ush-advice` |
+| "which pip and npm packages are installed? what changed?" | `ush-packages` |
 | "check everything" | `ush-runall` |
 
 Or call a skill directly, e.g. `/ubershipshape:ush-health`.
@@ -94,7 +95,8 @@ and how to undo it.
 | **ush-processes** | What uses the memory right now, grouped by program, why each one runs and who started it, and what listens on TCP and UDP ports. |
 | **ush-files** | How full each drive is, the largest folders and files, what grew since last time, and how much the known cleanup places hold. |
 | **ush-advice** | Latest security update installed? Known exploited vulnerabilities patched? Newer BIOS? Known issues of your Windows version? The only skill that goes online. |
-| **ush-runall** | Runs the other six checks above and writes one report with one prioritised list of recommendations, links between findings and contradictions side by side. Of ush-advice it takes only the machine facts: its four online checks need a separate ush-advice run. It never exports or clears a log or copies dumps. |
+| **ush-packages** | What the package managers installed, read offline from disk (pip, npm, pipx, uv, conda, winget, VS Code extensions, .NET tools, NuGet, PowerShell modules, Chocolatey, Scoop and more), with each version and what was added, removed or changed since last time. No package manager runs. |
+| **ush-runall** | Runs the other eight checks above and writes one report with one prioritised list of recommendations, links between findings and contradictions side by side. Of ush-advice it takes only the machine facts: its four online checks need a separate ush-advice run. It never exports or clears a log or copies dumps. |
 
 ## How it works
 
@@ -118,15 +120,19 @@ and how to undo it.
 ### Nothing changes without your consent
 
 Read-only is the default. Every change needs an explicit flag, records the previous value and
-documents its rollback. Anything irreversible is copied and verified first.
+documents its rollback. Anything irreversible is copied and verified first, with one exception:
+the cleanup of working files (temporary files, update downloads and caches, error reports, crash
+dumps, the recycle bin) deletes them without a copy, only after you approve the list, and each
+cleanup block says that it cannot be undone.
 
-### Nothing leaves the machine
+### Only what a lookup needs leaves the machine
 
 No telemetry, nothing uploaded. The one skill that reaches the network (`ush-advice`) searches with
 facts shared by every machine of the same kind (Windows version, architecture, and for firmware the
 manufacturer and model) and, when it looks up a fault, the public fault text: the problem code and
-the name of the failing program or component. Never with names, accounts, addresses or files of
-yours.
+the name of the failing program or component. For its package lookups it also sends the names of
+the installed packages, never their installed version. Never machine, account, address or file
+names of yours.
 
 ### No dependencies to install
 
@@ -178,7 +184,7 @@ path) or pass `--data-dir`.
 
 ## Status
 
-All eight skills work; testing as an installed plugin is in progress. Developed against Windows 11
+All nine skills work; testing as an installed plugin is in progress. Developed against Windows 11
 Home.
 
 ## Development

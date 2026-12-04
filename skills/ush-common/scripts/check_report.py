@@ -690,10 +690,10 @@ _machine_local = to_local  # check() and main() take a parameter of the same nam
 
 
 def check(report: Path, skill: str | None = None, to_local=None
-          ) -> tuple[list[str], int, list[str], list[str], list[str]]:
+          ) -> tuple[list[str], int, list[str], list[str], list[str], "Attention"]:
     """Return (unbacked-number messages, number of checked tokens,
     messages for the summary items the report does not name,
-    number-word messages, style messages).
+    number-word messages, style messages, the summary section check).
 
     Style messages: a local time with UTC that no JSON time backs, a UTC time
     outside such a pair, and a skill script command in a code block without

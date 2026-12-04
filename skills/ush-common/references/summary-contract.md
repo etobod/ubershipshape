@@ -250,7 +250,7 @@ Run it as:
 
 ```
 python -B "<plugin root>/skills/ush-common/scripts/check_report.py" <report.md>
-python -B "<plugin root>/skills/ush-common/scripts/check_report.py" --default-data-dir "<plugin data>" --latest --skill <skill> --default-data-dir "<plugin data>"
+python -B "<plugin root>/skills/ush-common/scripts/check_report.py" --default-data-dir "<plugin data>" --latest --skill <skill>
 ```
 
 `--latest` needs `--skill` and takes the newest `<report_prefix>*.md` in

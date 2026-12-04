@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.loader import load
 
@@ -99,6 +100,30 @@ class TestDumps(unittest.TestCase):
         [[before]] = self.machine.manifest_at_remove
         self.assertEqual((before["copy"], before["sha256"], before["verified"],
                           before["source_deleted"]), (str(copy), source_hash, True, False))
+
+    def test_copy_shows_progress(self):
+        names = (fixtures.DUMP_NAME, fixtures.SECOND_DUMP_NAME)
+        self.machine = fixtures.FakeMachine(new_folder(self), dump_names=names)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("progress.enabled", return_value=True), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = dumps.main(["--data-dir", str(self.data_dir), "--copy"], now=fixtures.NOW,
+                              **self.machine.functions())
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.machine.copies), 2)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 4, lines)
+        # One line before and one after each dump's copy, counted n / total.
+        for line, counter in zip(lines, ("1 / 2", "1 / 2", "2 / 2", "2 / 2")):
+            self.assertIn(counter, line)
+            other = "2 / 2" if counter == "1 / 2" else "1 / 2"
+            self.assertNotIn(other, line)
+        # The outcome only: no line names a dump or a path.
+        named = [*names, *self.machine.dump_paths, self.machine.minidump_dir,
+                 str(self.data_dir)]
+        for line in lines:
+            for text in named:
+                self.assertNotIn(text, line)
 
 
 if __name__ == "__main__":

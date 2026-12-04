@@ -1555,8 +1555,11 @@ PS_DOWNLOADS_RUN = r"""$copied = 0
 $verified = 0
 $deleted = 0
 $notFound = 0
+$n = 0
 try {
     foreach ($rel in $files) {
+        $n++
+        Write-Progress -Activity 'Copying, verifying and deleting the approved files' -Status ('{0} / {1}' -f $n, $files.Count) -PercentComplete (100 * ($n - 1) / $files.Count)
         $src = $root + '\' + $rel
         $dst = $dest + '\' + $rel
         if (-not [System.IO.File]::Exists($src)) {
@@ -1584,14 +1587,18 @@ try {
         }
     }
 } finally {
+    Write-Progress -Activity 'Copying, verifying and deleting the approved files' -Completed
     Write-Output ('Copied: {0}; verified: {1}; deleted: {2}; not deleted: {3} (not found: {4}).' -f $copied, $verified, $deleted, ($files.Count - $deleted), $notFound)
 }"""
 
 PS_DOWNLOADS_UNDO = r"""$copiedBack = 0
 $verified = 0
 $notCopiedBack = 0
+$n = 0
 try {
     foreach ($rel in $files) {
+        $n++
+        Write-Progress -Activity 'Copying the files back and verifying them' -Status ('{0} / {1}' -f $n, $files.Count) -PercentComplete (100 * ($n - 1) / $files.Count)
         $src = $dest + '\' + $rel
         $dst = $root + '\' + $rel
         if (-not [System.IO.File]::Exists($src)) {
@@ -1617,6 +1624,7 @@ try {
         $verified++
     }
 } finally {
+    Write-Progress -Activity 'Copying the files back and verifying them' -Completed
     Write-Output ('Copied back: {0}; verified: {1}; not copied back: {2}.' -f $copiedBack, $verified, $notCopiedBack)
 }"""
 

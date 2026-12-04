@@ -52,6 +52,25 @@ def contract_sources(letter):
     return [name.replace("<L>", letter) for name in first_cell_names(contract_section("Sources"))]
 
 
+def loop_body(text, keyword):
+    """The text between the ``{`` that opens the first ``keyword`` loop of a PowerShell
+    ``text`` and its matching ``}``; braces inside quoted strings are skipped."""
+    start = text.index("{", text.index(keyword)) + 1
+    depth, quote, index = 1, None, start
+    while depth:
+        char = text[index]
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        index += 1
+    return text[start:index - 1]
+
+
 def statuses(summary):
     return {entry["name"]: entry["status"] for entry in summary["sources"]}
 
@@ -209,6 +228,22 @@ class TestContract(FilesTest):
     def run_argv(self, args):
         return run_failing(self.data_dir, args)
 
+    def test_downloads_block_shows_progress(self):
+        listing = self.new_dir() / "files-20261003-120000.downloads.json"
+        listing.write_text(json.dumps({"generated_at": "2026-10-03T12:00:00+00:00", "files": [
+            {"id": "w1", "path": "invented.zip", "bytes": 10, "last_write": None},
+            {"id": "w2", "path": "Invented\\setup.iso", "bytes": 20, "last_write": None},
+        ]}), encoding="utf-8")
+        code, printed, err = self.run_argv(["--block", "downloads", "--dest",
+                                            "D:\\Invented\\Backup", "--list", str(listing)])
+        self.assertEqual(code, 0, err)
+        run, undo = printed.split("\n\n# downloads undo block", 1)
+        for name, block in (("run", run), ("undo", undo)):
+            body = loop_body(block, "foreach ($rel in $files)")
+            calls = [line for line in body.splitlines() if "Write-Progress" in line]
+            self.assertTrue(any("$files.Count" in line for line in calls),
+                            f"{name} loop has no Write-Progress with $files.Count: {calls}")
+
     def test_budget_cuts_folders_first(self):
         threshold = fixtures.read_json(files.SCAN_FILE)["large_file_bytes"]
         names = [f"Dir{n:02d}" for n in range(1, 11)]
@@ -307,6 +342,13 @@ class TestData(FilesTest):
         self.assertEqual(cleanup_item(summary, self.bin["id"])["files"], 1)
         aged = cleanup_item(summary, self.aged["id"])
         self.assertEqual((aged["files"], aged["files_older"]), (1, 1))
+
+    def test_cleanup_walks_show_progress(self):
+        entries = fixtures.read_json(files.CLEANUP_FILE)["entries"]
+        walking = [entry for entry in entries if "while (" in entry["block"]]
+        self.assertTrue(walking, "no cleanup block with a while walk was found")
+        for entry in walking:
+            self.assertIn("Write-Progress", loop_body(entry["block"], "while ("), entry["id"])
 
     def test_broken_catalogue_stops(self):
         self.no_machine()

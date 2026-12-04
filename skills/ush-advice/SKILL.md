@@ -68,7 +68,9 @@ Not for: installing updates or a BIOS, running Windows Update, Office, Edge,
   the rest (the BIOS page of the manufacturer, a KB page). The one
   exception is the winget and vscode package lookup, sent with
   `Invoke-RestMethod` (next rule). No upload, no online tool that takes a
-  file, nothing from this machine sent anywhere.
+  file; a query holds only the facts that the query rule below allows,
+  and the one thing read from this machine beyond them is the package
+  names of the package lookups (never their installed version).
 - **A winget or vscode package lookup uses `Invoke-RestMethod`** (built
   into PowerShell, no dependency), only to the `package_domains` addresses
   of that manager, with the two requests of the `packages` step. Its answer

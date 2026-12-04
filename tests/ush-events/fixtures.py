@@ -103,6 +103,7 @@ def halves_rows(provider, first, second, start_id, now=NOW):
 
 
 DUMP_NAME = "Example-031026-01.dmp"
+SECOND_DUMP_NAME = "Example-031026-02.dmp"
 # The registry key of the crash dump settings, written out here, not taken from the code.
 CRASH_KEY = r"SYSTEM\CurrentControlSet\Control\CrashControl"
 DUMP_BYTES = b"An invented memory dump.\n" * 40
@@ -114,11 +115,14 @@ class FakeMachine:
     writes ``copy_bytes`` (the source's bytes by default) to the target; ``copies`` and
     ``removed`` record the calls. When ``manifest`` is set, ``remove`` also records the
     manifest's entries as they stand on disk at that moment in ``manifest_at_remove`` (None
-    when the manifest does not exist yet)."""
+    when the manifest does not exist yet). ``dump_names`` lists the ``.dmp`` files of
+    MinidumpDir, each of ``DUMP_BYTES``; ``dump_path`` is the first, ``dump_paths`` all."""
 
-    def __init__(self, root, copy_bytes=None):
+    def __init__(self, root, copy_bytes=None, dump_names=(DUMP_NAME,)):
         self.minidump_dir = str(Path(root) / "Minidump")
-        self.dump_path = str(Path(root) / "Minidump" / DUMP_NAME)
+        self.dump_names = list(dump_names)
+        self.dump_paths = [str(Path(root) / "Minidump" / name) for name in self.dump_names]
+        self.dump_path = self.dump_paths[0]
         self.values = {"CrashDumpEnabled": 3, "MinidumpDir": self.minidump_dir,
                        "DumpFile": str(Path(root) / "MEMORY.DMP")}
         self.copy_bytes = DUMP_BYTES if copy_bytes is None else copy_bytes
@@ -138,16 +142,16 @@ class FakeMachine:
     def list_dir(self, path):
         if path != self.minidump_dir:
             raise FileNotFoundError(path)
-        return [DUMP_NAME, "Example-notes.txt"]
+        return [*self.dump_names, "Example-notes.txt"]
 
     def stat(self, path):
-        if path != self.dump_path:
+        if path not in self.dump_paths:
             raise FileNotFoundError(path)
         return SimpleNamespace(st_size=len(DUMP_BYTES), st_mode=stat_module.S_IFREG | 0o644,
                                st_mtime=(NOW - timedelta(days=2)).timestamp())
 
     def open_file(self, path, mode="rb"):
-        if path != self.dump_path:
+        if path not in self.dump_paths:
             raise FileNotFoundError(path)
         return io.BytesIO(DUMP_BYTES)
 

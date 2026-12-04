@@ -29,10 +29,10 @@ to the plugin root stays inside the file. Around it, for `run-me-admin.ps1`:
 # Writes its output to run-me-admin.out.txt beside this file in the cwd.
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   Write-Host "Starting as administrator: accept the UAC prompt; the blocks run in a new window."
-  Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -NoExit -File "<cwd>\run-me-admin.ps1"'
+  Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -NoExit -File "' + $PSCommandPath + '"')
   Write-Host "This window is done. Wait for 'Finished.' in the new window."
 } else {
-  Start-Transcript -Path "<cwd>\run-me-admin.out.txt" -Force
+  Start-Transcript -Path "$PSScriptRoot\run-me-admin.out.txt" -Force
   try {
     Write-Host "[<n>/<N>] <what the block does, a few words> ..."
 <the block, word for word>
@@ -78,8 +78,10 @@ and copy its output after `# Written: `.
 `<cwd>` is the absolute working directory, written into the file: a file
 pasted into a console instead of run with `-File` has no script folder, and
 its transcript would land in the drive root; the elevated window starts in
-another folder. The `finally` closes the transcript also when the block
-throws.
+another folder. The admin file may use `$PSCommandPath` and `$PSScriptRoot`
+instead, because it is always started with `-File` (see "What the user is
+given"), so its elevated copy finds itself from any folder. The `finally`
+closes the transcript also when the block throws.
 
 Several run blocks of one shell go into one file one after another, each
 under its own `# Source:` comment and between its own `[<n>/<N>]` start and
