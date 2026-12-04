@@ -41,9 +41,17 @@ $json = ConvertTo-Json -InputObject $result -Compress -Depth {depth}
 """
 
 
+# PowerShell reads each of these as a single quote, so each is doubled inside
+# a single-quoted literal: ', U+2018, U+2019, U+201A, U+201B.
+PS_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
+
+
 def ps_quote(text: str) -> str:
     """A PowerShell single-quoted string literal."""
-    return "'" + str(text).replace("'", "''") + "'"
+    text = str(text)
+    for quote in PS_QUOTES:
+        text = text.replace(quote, quote * 2)
+    return "'" + text + "'"
 
 
 def ps_script(body: str, out_path: Path, depth: int = 4) -> str:
@@ -115,13 +123,16 @@ def load_rows(path) -> list[dict]:
     return data
 
 
-def run_job(run_ps, job: str, script: str, out_path: Path, empty_markers=()) -> dict:
+def run_job(run_ps, job: str, script: str, out_path: Path, empty_markers=(),
+            load=load_rows) -> dict:
     """One job: {status: read|empty|unreadable, reason, rows}.
 
     A stale out_path is deleted first, and the file is never read after a
     non-zero exit, so a leftover from an earlier run cannot pass for data.
     A non-zero exit whose stderr contains one of ``empty_markers`` (the text
-    a cmdlet gives when it finds nothing) is ``empty``.
+    a cmdlet gives when it finds nothing) is ``empty``. ``rows`` are what
+    ``load(out_path)`` returns; it raises OSError, UnicodeDecodeError or
+    ValueError for a file it cannot read.
     """
     out_path = Path(out_path)
     try:
@@ -138,7 +149,7 @@ def run_job(run_ps, job: str, script: str, out_path: Path, empty_markers=()) -> 
     if not out_path.is_file():
         return _unreadable("PowerShell exited 0 but wrote no output file")
     try:
-        rows = load_rows(out_path)
+        rows = load(out_path)
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return _unreadable(f"the output file could not be read: {type(exc).__name__}: {exc}")
     if not rows:

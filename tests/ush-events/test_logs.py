@@ -94,5 +94,28 @@ class TestLogs(unittest.TestCase):
         self.assertEqual(self.clear_jobs(run), [])
 
 
+class TestQuoting(unittest.TestCase):
+    def test_export_path_typographic_quote(self):
+        # A data directory whose name holds a typographic quote, which PowerShell also reads
+        # as a single quote: inside a '...' literal it must be doubled.
+        folder = tempfile.TemporaryDirectory(prefix="ush\u2019logs-")
+        self.addCleanup(folder.cleanup)
+        data_dir = Path(folder.name).absolute()
+        self.assertIn("\u2019", data_dir.name)
+        run, is_admin = fixtures.FakeRun(self, STATE, WHOLE), fixtures.FakeIsAdmin(True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = logs.main(["--data-dir", str(data_dir), "--export", "System"],
+                             run=run, is_admin=is_admin, now=fixtures.NOW)
+        self.assertEqual(code, 0)
+        export_path = str(data_dir / "exports" / f"System-{fixtures.NOW:%Y%m%d-%H%M%S}.evtx")
+        self.assertEqual(json.loads(out.getvalue())["export"]["file"], export_path)
+        [command] = [command for job, command in run.commands if job == "read:export"]
+        script = command if isinstance(command, str) else "\n".join(map(str, command))
+        quoted = "'" + export_path.replace("\u2019", "\u2019\u2019") + "'"
+        self.assertIn(quoted, script)
+        self.assertNotIn(export_path, script)
+
+
 if __name__ == "__main__":
     unittest.main()

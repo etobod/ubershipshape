@@ -41,6 +41,7 @@ if _HERE not in sys.path:
 
 import baseline
 import datadir
+import psrun
 
 FILE_STEM = "review-dates"
 FILE_NAME = f"{FILE_STEM}.json"
@@ -362,7 +363,7 @@ def main(argv=None) -> int:
     if args.list:
         # Read-only: the detail file is all --list reads; no data directory is needed.
         result = list_items(args.detail_file)
-        print(json.dumps(result, ensure_ascii=False))
+        print(psrun.dump(result))  # ASCII: safe on any console
         return 0 if result["ok"] else 1
     try:
         data_dir = datadir.resolve(args.data_dir, default=args.default_data_dir)
@@ -372,7 +373,7 @@ def main(argv=None) -> int:
         result = undo(data_dir)
     else:
         result = set_dates(args.set, Path(args.detail_file).absolute(), data_dir)
-    print(json.dumps(result, ensure_ascii=False))
+    print(psrun.dump(result))  # ASCII: safe on any console
     return 0 if result["ok"] else 1
 
 

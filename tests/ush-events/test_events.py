@@ -354,5 +354,25 @@ class TestData(unittest.TestCase):
             self.assertRegex(item["id"], rf"^{name[0]}\d+$")
 
 
+class TestQuoting(unittest.TestCase):
+    def test_out_path_quoted_once(self):
+        # A data directory whose name holds a typographic quote, which PowerShell also reads
+        # as a single quote: inside a '...' literal it must be doubled.
+        folder = tempfile.TemporaryDirectory(prefix="ush\u2019events-")
+        self.addCleanup(folder.cleanup)
+        data_dir = Path(folder.name).absolute()
+        self.assertIn("\u2019", data_dir.name)
+        fake = fixtures.FakePs(self)
+        code, _ = fixtures.run_main(events, data_dir, fake, fixtures.FakeDumps())
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.outside, [])
+        [(job, script, out_path), *_] = [call for call in fake.scripts
+                                         if call[0].startswith("A:")]
+        self.assertIn("\u2019", out_path)
+        quoted = "'" + out_path.replace("\u2019", "\u2019\u2019") + "'"
+        pattern = r"WriteAllText\(\s*" + re.escape(quoted)
+        self.assertEqual(len(re.findall(pattern, script)), 1, job)
+
+
 if __name__ == "__main__":
     unittest.main()

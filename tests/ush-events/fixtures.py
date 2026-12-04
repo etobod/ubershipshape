@@ -34,17 +34,20 @@ def failed(code, stderr):
 class FakePs:
     """A fake ``run_ps``. ``jobs`` maps a job name to its rows or to ``failed(...)``. By
     default every job of ``COLLECT_JOBS`` gives no rows; a job outside the map fails the
-    test."""
+    test. ``scripts`` records ``(job, script, out_path)`` of each call, ``out_path`` as a
+    string."""
 
     def __init__(self, test, jobs=None):
         self.test = test
         self.jobs = {job: [] for job in COLLECT_JOBS}
         self.jobs.update(jobs or {})
         self.calls = []
+        self.scripts = []
         self.outside = []
 
     def __call__(self, job, script, out_path):
         self.calls.append(job)
+        self.scripts.append((job, script, str(out_path)))
         if job not in self.jobs:
             self.outside.append(job)
             self.test.fail(f"run_ps was called with a job outside its map: {job}")
@@ -174,15 +177,17 @@ class FakeRun:
     """A fake ``run`` for ``logs.main``. ``state`` and ``read`` are the objects of the
     ``state:<log>`` and ``read:export`` jobs; ``export:<log>`` checks that its command is
     exactly ``wevtutil epl <log> <target>`` with a target that does not exist yet, and creates
-    the target file. ``jobs`` records each job;
-    a ``clear:`` job or any other job fails the test."""
+    the target file. ``jobs`` records each job and ``commands`` the ``(job, command)`` of
+    each call; a ``clear:`` job or any other job fails the test."""
 
     def __init__(self, test, state, read):
         self.test, self.state, self.read = test, state, read
         self.jobs = []
+        self.commands = []
 
     def __call__(self, job, command, out_path):
         self.jobs.append(job)
+        self.commands.append((job, command))
         if job.startswith("state:"):
             Path(out_path).write_text(json.dumps(self.state), encoding="utf-8")
         elif job.startswith("export:"):

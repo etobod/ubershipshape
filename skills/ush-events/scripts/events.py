@@ -47,6 +47,7 @@ import dumpfiles
 import ids
 import psrun
 from dumpfiles import iso
+from psrun import ps_quote  # logs.py uses it as events.ps_quote
 
 DEFAULT_NOISE_FILE = Path(__file__).absolute().parents[1] / "data" / "noise.json"
 DEFAULT_TREND_FILE = Path(__file__).absolute().parents[1] / "data" / "trend.json"
@@ -632,7 +633,7 @@ LOGS = ("System", "Application")
 PASS_B_IDS = (12, 20, 27, 41, 506, 507, 1001, 6005, 6006, 6008, 6009)
 NO_MATCH = "NoMatchingEventsFound"
 SUMMARY_MAX_CHARS = 35000
-STDERR_MAX = 1000
+STDERR_MAX = psrun.STDERR_MAX
 
 # The M2 projection, built object by object. A calculated property in
 # Select-Object makes ConvertTo-Json (PS 5.1) write an array as
@@ -652,13 +653,8 @@ PS_TEMPLATE = """$ErrorActionPreference = 'Stop'
 $ev = {query}
 $proj = {projection}
 $json = ConvertTo-Json -InputObject $proj -Compress -Depth 4
-[System.IO.File]::WriteAllText('{path}', $json, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText({path}, $json, [System.Text.UTF8Encoding]::new($false))
 """
-
-
-def ps_quote(text: str) -> str:
-    """A PowerShell single-quoted string literal."""
-    return "'" + str(text).replace("'", "''") + "'"
 
 
 # Reliability Monitor (WMI, no elevation needed). Times are written in UTC; a
@@ -677,7 +673,7 @@ RECORDS_JOB = "R:records"
 
 def ps_script(query: str, out_path: Path, projection: str = PROJECTION) -> str:
     return PS_TEMPLATE.format(query=query, projection=projection,
-                              path=str(out_path).replace("'", "''"))
+                              path=ps_quote(out_path))
 
 
 def metrics_query() -> str:
@@ -720,33 +716,11 @@ def default_run_ps(job: str, script: str, out_path: Path) -> tuple[int, str]:
 def run_job(run_ps, job: str, script: str, out_path: Path, load=load_capture) -> dict:
     """One capture job: {status: read|empty|unreadable, reason, events}.
 
-    ``events`` holds the rows ``load`` read from the result file. A stale
-    out_path is deleted first, and the file is never read after a non-zero
-    exit, so a leftover from an earlier run cannot pass for data.
+    ``events`` holds the rows ``load`` read from the result file; the job
+    runs through ``psrun.run_job``, with NO_MATCH as its empty marker.
     """
-    try:
-        out_path.unlink(missing_ok=True)
-    except OSError as exc:
-        return _unreadable(f"could not remove the old output file: {type(exc).__name__}: {exc}")
-    code, stderr = run_ps(job, script, out_path)
-    stderr = (stderr or "").strip()
-    if code != 0:
-        if NO_MATCH in stderr:
-            return {"status": "empty", "reason": None, "events": []}
-        return _unreadable(stderr[:STDERR_MAX] or f"PowerShell exit code {code} without an error text")
-    if not out_path.is_file():
-        return _unreadable("PowerShell exited 0 but wrote no output file")
-    try:
-        events = load(out_path)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        return _unreadable(f"the output file could not be read: {type(exc).__name__}: {exc}")
-    if not events:
-        return {"status": "empty", "reason": None, "events": []}
-    return {"status": "read", "reason": None, "events": events}
-
-
-def _unreadable(reason: str) -> dict:
-    return {"status": "unreadable", "reason": reason, "events": []}
+    done = psrun.run_job(run_ps, job, script, out_path, empty_markers=(NO_MATCH,), load=load)
+    return {"status": done["status"], "reason": done["reason"], "events": done["rows"]}
 
 
 def collect(run_ps, work: Path, stamp: str, start: datetime,

@@ -49,6 +49,7 @@ if _HERE not in sys.path:
 
 import baseline
 import datadir
+import psrun
 
 FILE_STEM = "accepted"
 FILE_NAME = f"{FILE_STEM}.json"
@@ -455,14 +456,14 @@ def main(argv=None) -> int:
         parser.error(str(exc))
     if args.undo:
         result = undo(data_dir)
-        print(json.dumps(result, ensure_ascii=False))
+        print(psrun.dump(result))  # ASCII: safe on any console
         return 0 if result["ok"] else 1
     detail_file = Path(args.detail_file).absolute()
     if args.remove is not None:
         result = remove(args.remove, detail_file, data_dir)
     else:
         result = accept(args.accept, detail_file, data_dir)
-    print(json.dumps(result, ensure_ascii=False))
+    print(psrun.dump(result))  # ASCII: safe on any console
     return 0 if result["ok"] else 1
 
 

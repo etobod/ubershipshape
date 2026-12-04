@@ -12,14 +12,15 @@ The checker reads one plan and prints one JSON object on stdout:
 - ``ok``: true when nothing below is missing;
 - ``missing_sections``: the required level-2 headings not found, in format order;
 - ``blocks_without_undo``: ``"<skill> <id>"`` of every ``<!-- ush:block <skill> <id> -->``
-  marker with no ``<!-- ush:undo <skill> <id> -->`` marker of the same skill and id,
+  marker under ``## Bloki do uruchomienia`` with no ``<!-- ush:undo <skill> <id> -->``
+  marker of the same skill and id (a marker in any other section is quoted text),
   then ``"unmarked block, line N"`` for every fenced block under
   ``## Bloki do uruchomienia`` whose previous non-blank line is not a run marker.
 
-An undo marker counts only under ``## Bloki cofajace`` (the heading from the
+An undo marker counts only under ``## Bloki cofaj\u0105ce`` (the heading from the
 format) and only when its next non-blank line opens a fenced block. A
 ``<!-- ush:noundo <skill> <id> -->`` marker also counts as the undo of that
-skill and id, for a block that cannot be undone: only under ``## Bloki cofajace``
+skill and id, for a block that cannot be undone: only under ``## Bloki cofaj\u0105ce``
 and only when its next non-blank line is a line of words (not a fenced block,
 a heading or another marker).
 Headings and markers inside a fenced code block do not count. The checker
@@ -139,7 +140,8 @@ def check_text(text: str) -> tuple[list[str], list[str]]:
         if marker:
             key = (marker["skill"], marker["id"])
             if marker["kind"] == "block":
-                if key not in runs:
+                # A run marker counts only in the run section; elsewhere it is quoted text.
+                if section == RUN_SECTION and key not in runs:
                     runs.append(key)
             elif section != UNDO_SECTION:
                 pass
