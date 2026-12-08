@@ -19,8 +19,8 @@ LATER = datetime(2026, 3, 11, 9, 15, 0, tzinfo=timezone.utc)
 # The jobs that read an input file written next to their output file.
 INPUT_JOBS = ("package_folders", "pipx_homes", "uv_tools", "conda_environments")
 # The methods of packages.Disk; run_main makes each real one fail the test.
-DISK_METHODS = ("exists", "is_file", "size", "list_dir", "read_text", "query_catalog",
-                "documents_folder", "ruby_install_locations")
+DISK_METHODS = ("exists", "is_file", "size", "list_dir", "read_text", "read_range",
+                "query_catalog", "documents_folder", "ruby_install_locations")
 
 PYTHON_COMPANY = "ExampleCorp"
 PYTHON_TAG = "3.99"
@@ -113,15 +113,16 @@ def norm(path):
 
 class FakeDisk:
     """An object with the methods of ``packages.Disk`` over invented ``files`` (raw path
-    -> text) and ``folders`` (raw paths); the parents of each also exist. ``errors`` maps
-    ``(method, raw path)`` to the exception that method raises for that path. The
-    registry reads give no Documents folder and no Ruby install. ``calls`` records each
-    method called."""
+    -> text), ``binaries`` (raw path -> bytes) and ``folders`` (raw paths); the parents of
+    each also exist. ``errors`` maps ``(method, raw path)`` to the exception that method
+    raises for that path. The registry reads give no Documents folder and no Ruby
+    install. ``calls`` records each method called."""
 
-    def __init__(self, files=None, folders=(), errors=None):
+    def __init__(self, files=None, folders=(), errors=None, binaries=None):
         self.files = {norm(path): text for path, text in (files or {}).items()}
+        self.binaries = {norm(path): data for path, data in (binaries or {}).items()}
         self.names = {norm(path): ntpath.basename(path.rstrip("\\"))
-                      for path in [*(files or {}), *folders]}
+                      for path in [*(files or {}), *(binaries or {}), *folders]}
         self.folders = {norm(path) for path in folders}
         self.errors = {(method, norm(path)): exc for (method, path), exc in
                        (errors or {}).items()}
@@ -135,8 +136,17 @@ class FakeDisk:
 
     def _exists(self, path):
         key = norm(path)
-        return (key in self.files or key in self.folders
+        return (key in self.files or key in self.binaries or key in self.folders
                 or any(other.startswith(key + "\\") for other in self.names))
+
+    def _bytes(self, path):
+        """The content of the file ``path`` as bytes, or None when it is no file."""
+        key = norm(path)
+        if key in self.binaries:
+            return self.binaries[key]
+        if key in self.files:
+            return self.files[key].encode("utf-8")
+        return None
 
     def exists(self, path):
         self._call("exists", path)
@@ -144,18 +154,19 @@ class FakeDisk:
 
     def is_file(self, path):
         self._call("is_file", path)
-        return norm(path) in self.files
+        return self._bytes(path) is not None
 
     def size(self, path):
         self._call("size", path)
-        if norm(path) not in self.files:
+        data = self._bytes(path)
+        if data is None:
             raise FileNotFoundError(str(path))
-        return len(self.files[norm(path)].encode("utf-8"))
+        return len(data)
 
     def list_dir(self, path):
         self._call("list_dir", path)
         key = norm(path)
-        if key in self.files:
+        if self._bytes(path) is not None:
             raise NotADirectoryError(str(path))
         if not self._exists(path):
             raise FileNotFoundError(str(path))
@@ -170,6 +181,13 @@ class FakeDisk:
         if norm(path) not in self.files:
             raise FileNotFoundError(str(path))
         return self.files[norm(path)]
+
+    def read_range(self, path, offset, size):
+        self._call("read_range", path)
+        data = self._bytes(path)
+        if data is None:
+            raise FileNotFoundError(str(path))
+        return data[offset:offset + size]
 
     def query_catalog(self, path, sql):
         self._call("query_catalog", path)
@@ -248,3 +266,73 @@ def crates_toml(crates):
         lines.append(f'"{name} {version} (registry+https://example.invalid/index)" '
                      f'= ["{name}.exe"]')
     return "\n".join(lines) + "\n"
+
+
+# The build information Go's linker embeds (Go's debug/buildinfo): the magic, then the
+# pointer size and a flags byte; flag 2 means the two strings follow inline at offset 32.
+GO_MAGIC = b"\xff Go buildinf:"
+# The 16-byte sentinels around the module information (Go's runtime/debug).
+GO_INFO_START = bytes.fromhex("3077af0c9274080241e1c107e6d618e6")
+GO_INFO_END = bytes.fromhex("f932433186182072008242104116d8f2")
+
+
+def uvarint(number):
+    """``number`` as an unsigned varint (7 bits per byte, low bits first)."""
+    out = bytearray()
+    while True:
+        low, number = number & 0x7F, number >> 7
+        out.append(low | 0x80 if number else low)
+        if not number:
+            return bytes(out)
+
+
+def pe_file(sections):
+    """The bytes of a minimal 64-bit PE file with ``sections`` (``(name, characteristics,
+    content)``), each padded to 512 bytes and placed one after another."""
+    count, optional = len(sections), 0xF0
+    header = bytearray(0x200)
+    header[0:2] = b"MZ"
+    header[0x3C:0x40] = (0x40).to_bytes(4, "little")
+    header[0x40:0x44] = b"PE\0\0"
+    coff = (b"\x64\x86" + count.to_bytes(2, "little") + bytes(12)
+            + optional.to_bytes(2, "little") + b"\x22\x00")
+    header[0x44:0x58] = coff
+    header[0x58:0x5A] = (0x20B).to_bytes(2, "little")
+    table, body, pointer = 0x58 + optional, bytearray(), 0x200
+    for number, (name, characteristics, content) in enumerate(sections):
+        raw = content + bytes(-len(content) % 0x200)
+        entry = (name.ljust(8, b"\0") + len(content).to_bytes(4, "little")
+                 + ((number + 1) * 0x1000).to_bytes(4, "little")
+                 + len(raw).to_bytes(4, "little") + pointer.to_bytes(4, "little")
+                 + bytes(12) + characteristics.to_bytes(4, "little"))
+        header[table + 40 * number:table + 40 * (number + 1)] = entry
+        body += raw
+        pointer += len(raw)
+    return bytes(header) + bytes(body)
+
+
+def go_binary(path, module, version, go_version, inline=True):
+    """The bytes of a minimal invented Windows program built by Go: a code section, a
+    read-only data section and a writable data section (alignment bits set) holding the
+    build information 32 bytes in. ``path`` is the main package path, ``module`` and
+    ``version`` the main module, ``go_version`` the Go release. ``inline=False`` writes
+    the pointer-based header of Go before 1.18 (flags 0, no strings)."""
+    if inline:
+        info = (f"path\t{path}\nmod\t{module}\t{version}\th1:ZXhhbXBsZQ==\n"
+                f"dep\texample.invalid/dependency\tv0.1.0\th1:ZXhhbXBsZQ==\n"
+                f"build\t-compiler=gc\n").encode()
+        framed = GO_INFO_START + info + GO_INFO_END
+        build = (GO_MAGIC + b"\x08\x02" + bytes(16)
+                 + uvarint(len(go_version)) + go_version.encode("utf-8")
+                 + uvarint(len(framed)) + framed)
+    else:
+        build = GO_MAGIC + b"\x08\x00" + bytes(16)
+    return pe_file([(b".text", 0x60000020, b"\xc3" * 64),
+                    (b".rdata", 0x40000040, b"example read-only data"),
+                    (b".data", 0xC0500040, bytes(32) + build)])
+
+
+def not_go_binary():
+    """The bytes of a minimal invented Windows program with no Go build information."""
+    return pe_file([(b".text", 0x60000020, b"\xc3" * 64),
+                    (b".data", 0xC0000040, b"example data")])

@@ -1,6 +1,6 @@
 ---
 name: ush-packages
-description: List the packages the package managers of this Windows machine have installed, and the packages winget recorded, read offline from disk - pip for every Python registered in PEP 514, the global npm packages, pipx apps, uv tools, conda environments, the VS Code extensions, the .NET global tools, the NuGet global packages folder, the PowerShell modules installed through PowerShellGet, the Chocolatey packages, the Scoop apps (user and global), the classic vcpkg packages, the global packages of pnpm, Yarn classic and bun, the crates installed with cargo install, the installed Ruby gems of every gem folder and the global Composer packages - with each version and what was added, removed or changed since the last run. A manager none of whose disk locations exists is listed as not present, every other package manager as not read yet. Use when the user asks which packages, extensions, tools or modules of these managers are installed, which packages winget recorded, which versions, or what changed in them. Read-only; no package manager runs and nothing goes online, so no package is checked for a newer version here (an ush-advice run with findings does that).
+description: List the packages the package managers of this Windows machine have installed, and the packages winget recorded, read offline from disk - pip for every Python registered in PEP 514, the global npm packages, pipx apps, uv tools, conda environments, the VS Code extensions, the .NET global tools, the NuGet global packages folder, the PowerShell modules installed through PowerShellGet, the Chocolatey packages, the Scoop apps (user and global), the classic vcpkg packages, the global packages of pnpm, Yarn classic and bun, the crates installed with cargo install, the installed Ruby gems of every gem folder, the global Composer packages and the programs installed with go install - with each version and what was added, removed or changed since the last run. A manager none of whose disk locations exists is listed as not present. Use when the user asks which packages, extensions, tools or modules of these managers are installed, which packages winget recorded, which versions, or what changed in them. Read-only; no package manager runs and nothing goes online, so no package is checked for a newer version here (an ush-advice run with findings does that).
 ---
 
 # ush-packages
@@ -29,10 +29,13 @@ and bun (the `dependencies` of the global `package.json`, each version from
 the `specifications\*.gemspec` files of every gem folder (`GEM_HOME`,
 `GEM_PATH`, the user gem folders and each Ruby named in the uninstall keys,
 read-only) and the global Composer `composer.json` (its `require` keys, each version from
-`vendor\composer\installed.json`). No
+`vendor\composer\installed.json`), and the `.exe` programs of the go bin
+folder (`GOBIN`, else the first `GOPATH` entry's `bin`, else
+`%USERPROFILE%\go\bin`, each variable also from the go env file), each read
+in part for the build information the Go linker embeds. No
 package manager runs (no pip, npm, pipx, uv, conda, winget, VS Code, dotnet,
-nuget, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, ruby, composer or php
-command and
+nuget, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, ruby, composer, php
+or go command and
 no PowerShell module command) and nothing
 goes online. It compares every package with the baseline of the last run. A
 script counts and compares; you judge and write a Markdown report; the user
@@ -66,7 +69,8 @@ another way (a shell command, another folder).
   or VS Code extensions, .NET global tools, NuGet packages, PowerShell
   modules from the PowerShell Gallery, Chocolatey packages, Scoop apps,
   vcpkg packages, pnpm, yarn or bun global packages, cargo crates, Ruby
-  gems or global Composer packages are installed,
+  gems, global Composer packages or programs installed with `go install` are
+  installed,
   which packages winget recorded, in
   which version, or for which Python, venv, conda environment or winget
   catalog.
@@ -75,8 +79,9 @@ another way (a shell command, another folder).
 
 Not for: installing, updating or removing a package (the skill gives no
 block), whether a newer version exists (packages are checked for updates
-only in an ush-advice run with findings), go and the other package managers (listed as
-not read yet), winget packages installed outside winget, the extensions of
+only in an ush-advice run with findings), Go programs built before Go 1.18
+(listed as unreadable), the subfolders of the go bin folder and `GOPATH`
+entries after the first, winget packages installed outside winget, the extensions of
 VS Code Insiders, VSCodium and portable VS Code, PowerShell modules not
 installed through PowerShellGet (only counted), vcpkg manifest-mode
 `vcpkg_installed` folders in projects, Chocolatey `lib-bad` and `lib-bkp`,

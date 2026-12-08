@@ -105,7 +105,7 @@ gives the count of low recommendations whose main source no line names.
    | uv | not present | — |
    | conda | read | 41 (environments miniconda3, contoso) |
    | winget | read | 15 recorded by winget (catalog contoso.source) |
-   | go | not read yet | not read |
+   | go | read | 2 go programs (folder %USERPROFILE%\go\bin) |
    | vscode | read | 24 (folder %USERPROFILE%\.vscode\extensions) |
    | dotnet-tools | read | 2 (folder %USERPROFILE%\.dotnet\tools) |
    | nuget | read | 130 (folder %USERPROFILE%\.nuget\packages, 1 without a complete version) |
@@ -242,6 +242,16 @@ gives the count of low recommendations whose main source no line names.
      gemspec files that could not be read or give no name and version (each
      named in „Not checked”), not counted in `count`. A gem folder without
      `specifications` is 0.
+   - go: `managers.go.count` as „go programs” (the programs `go install`
+     put into the go bin folder), with the folder: `%USERPROFILE%\go\bin`
+     for `folder_from` `default`, else „folder from GOBIN”, „folder from
+     GOPATH”, „folder from go env GOBIN” or „folder from go env GOPATH”,
+     never the expanded path. With `unreadable` above 0, that many programs
+     whose build information or file could not be read (each named in „Not
+     checked”), not counted in `count`; with `other_files` above 0, that
+     many „other .exe files” (no Go build information: not counted as
+     programs). `null` is „not read”, never 0; a bin folder without a
+     program is 0.
    - A manager with `state` `not_present` (none of its disk locations
      exists) is „not present” in the State cell and „—” in the Packages
      cell, never 0, „none”, „not read yet” or „could not be read”; the places
@@ -264,7 +274,8 @@ gives the count of low recommendations whose main source no line names.
    (`module_folder`), the root label and bucket for scoop (`root`, `bucket`),
    the triplet for vcpkg (`triplet`), the layout label for pnpm
    (`layout`), the source kind for cargo (`source_kind`, left out when
-   `null`), the gem folder label for gem (`gem_dir`), and what changed: `added`
+   `null`), the gem folder label for gem (`gem_dir`), the module and Go
+   version for go (`module`, `go_version`), and what changed: `added`
    with `version`, `removed` with `version`, `changed` with `fields.version`
    `before` and `after`. With `truncated_changes` above 0, one line: how
    many changes were cut and that the detail file has them. A source with
@@ -273,7 +284,7 @@ gives the count of low recommendations whose main source no line names.
 
 4. Packages, one `###` heading per manager with packages (pip,
    npm, pipx, uv, conda, winget, vscode, dotnet-tools, nuget, psgallery, choco,
-   scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer); the section heading never says
+   scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer, go); the section heading never says
    „installed”, because the winget items are only recorded by winget;
    each package of `packages` one bullet with its id,
    `name`, `version`, and the place: for pip the Python (`python`) and the
@@ -291,7 +302,9 @@ gives the count of low recommendations whose main source no line names.
    (`layout`), for yarn „yarn global package”, for bun „bun global
    package”, for cargo „cargo crate” and the source kind (`source_kind`,
    left out when `null`), for gem „Ruby gem” and the gem folder label
-   (`gem_dir`), for composer „global Composer package”;
+   (`gem_dir`), for composer „global Composer package”, for go „go
+   program”, the module (`module`, when it differs from `name`) and the
+   Go version (`go_version`);
    with `versions_found` above 1 (dotnet-tools, nuget, psgallery, gem), that many
    versions were found and `version` is the highest.
    Every package carries the words „not
@@ -487,6 +500,12 @@ Never report missing data as „none” or „nothing there”:
 - composer `state` `not_present`: the Composer home does not exist; say,
   from „Not checked”, that a vendor folder set in `config.json`,
   `COMPOSER_VENDOR_DIR` or `COMPOSER` was not looked at.
+- go `state` `unreadable` (`count` `null`): the go bin folder exists but
+  could not be listed; the programs are kept from the baseline. Give the
+  reason from „Not checked”, never „not present” or 0.
+- go `state` `not_present`: the go bin folder (`looked_in`) does not exist:
+  no program was installed with `go install` there. Never „go is not
+  installed”: the go command itself is not looked for.
 - gem `state` `read` with `count` `null`: a gem folder (or a parent folder
   `user`, `xdg`, `ruby`, or the uninstall keys) could not be read; its gems
   are kept from the baseline. Name the part and the reason from „Not

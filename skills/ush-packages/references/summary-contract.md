@@ -36,8 +36,8 @@ directory: `--data-dir`, else `USH_DATA_DIR`, else the plugin data folder
   `pipx_packages`, `uv_tools`, `conda_packages`, `winget_packages`,
   `vscode_extensions`, `dotnet_tools`, `nuget_packages`, `psgallery_modules`,
   `choco_packages`, `scoop_apps`, `vcpkg_packages`, `pnpm_packages`,
-  `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages` and `composer_packages`
-  (every item with its
+  `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages`, `composer_packages`
+  and `go_binaries` (every item with its
   `key`), and
   `summary_file`, the summary of the same run.
 - `state/ush-packages.json` (`ush-packages.elevated.json` for an elevated
@@ -45,8 +45,8 @@ directory: `--data-dir`, else `USH_DATA_DIR`, else the plugin data folder
   `pipx_packages`, `uv_tools`, `conda_packages`, `winget_packages`,
   `vscode_extensions`, `dotnet_tools`, `nuget_packages`, `psgallery_modules`,
   `choco_packages`, `scoop_apps`, `vcpkg_packages`, `pnpm_packages`,
-  `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages` and `composer_packages`;
-  `state/history/` keeps a day copy of it (shared contract, "Baseline").
+  `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages`, `composer_packages`
+  and `go_binaries`; `state/history/` keeps a day copy of it (shared contract, "Baseline").
 - `state/ush-packages.ids.json` - the id map of `k..` and `c..`.
 
 The PowerShell jobs write their results to `work/packages-<stamp>.<job>.json`
@@ -59,9 +59,9 @@ nothing is written beside it (no `-journal`, `-shm` or `-wal` file). VS
 Code's `extensions.json`, the dotnet tool store, the NuGet global packages
 folder, the PowerShell module folders, the Chocolatey `lib` folder, the
 Scoop `apps` folders, the vcpkg status database, the pnpm, yarn and bun global
-folders, the cargo `.crates.toml` and the Composer `composer.json` and
-`installed.json` are read by Python too (no
-job). The
+folders, the cargo `.crates.toml`, the Composer `composer.json` and
+`installed.json`, the go env file and the programs of the go bin folder are
+read by Python too (no job). The
 script changes nothing on the machine and
 exits 0 when the collection ran, also when jobs failed.
 
@@ -101,6 +101,7 @@ order:
 | `cargo_packages` | the crates installed with `cargo install`: the install root is a non-blank environment variable `CARGO_INSTALL_ROOT` (its name in any case), else a non-blank `CARGO_HOME`, else `%USERPROFILE%\.cargo`, read directly by Python, no job (the cargo `config.toml` is not read; `.crates2.json` is not read, cargo treats `.crates.toml` as the source of truth). Each key of the `v1` table of `<root>\.crates.toml` (parsed as TOML) is one crate, `<name> <version> (<source>)`: the name the text before the first space (see the key table for a key that could not be split), the version the next token as written (build metadata kept), `source_kind` the text before the first `+` inside the parentheses (`registry`, `sparse`, `git`, `path`; `null` without a `+`). The source URL is never stored. A key without a version or without a `(...)` part is an item with status `unreadable`, counted in `managers.cargo.unreadable`. cargo never runs. `empty` with the root absent (or `%USERPROFILE%` unset when no variable names it: cargo not present, `managers.cargo.state` `not_present`), no `.crates.toml`, or one that is empty or only whitespace; `read` with at least one item; `unreadable` when the root or `.crates.toml` exists but could not be read, is not TOML, or its `v1` is missing or not a table (the previous baseline's items are kept, `from_baseline`, never `removed`) | `managers.cargo`, the `cargo` items of `packages`, the detail list `cargo_packages` |
 | `gem_packages` | the installed Ruby gems, read directly by Python, no job (no `gem` or `ruby` command runs). The gem folders (parts), in this order, each with a label: a non-blank environment variable `GEM_HOME` (its name in any case), label `GEM_HOME`; each non-blank `;`-separated entry of `GEM_PATH`, label `GEM_PATH-<n>` (1-based); each subfolder `<abi>` of `%USERPROFILE%\.gem\ruby`, label `user-<abi>`, and of `<XDG_DATA_HOME, else %USERPROFILE%\.local\share>\gem\ruby`, label `xdg-<abi>`; each subfolder `<abi>` of `<InstallLocation>\lib\ruby\gems` of each uninstall key (`HKCU` and `HKLM` in the 64-bit and the 32-bit view, read-only) whose `DisplayName` starts with `Ruby `, label `ruby-<abi>`. A label already used gets `~2`, `~3`; a folder already a part is skipped. A parent folder (`user`, `xdg`, `ruby`, `ruby~2`...) that exists but cannot be listed is itself a part with status `unreadable`. Each `*.gemspec` file of `<part>\specifications` (not of `specifications\default`, Ruby's default gems) is one installed version: name and version from its `# stub: <name> <version> ...` line, else from its `s.name = "..."` and `s.version = "..."` lines; per name one item with the highest version (compared as `Gem::Version` does: a segment with a letter is a prerelease, below the release with the same numbers; a tie broken by the version string) and `versions_found` (distinct versions). A gemspec that cannot be read or gives neither is an item with status `unreadable` keyed by its file name (or makes the gem it belongs to `unreadable`, see the item keys); each such file is counted in `managers.gem.unreadable`. No `specifications` folder: the part is read with no item. `empty` with parts read and no item; `read` with at least one item, or while a part (or the uninstall keys) could not be read and another part was (its previous items kept, `from_baseline`, never over an item of this run or of a label read in this run); `unreadable` when no part was read and at least one (or the uninstall keys) could not be; `empty` with no part found and the uninstall keys read (gem not present, `managers.gem.state` `not_present`) | `managers.gem`, the `gem` items of `packages`, the detail list `gem_packages` |
 | `composer_packages` | the global Composer packages: the home is a non-blank environment variable `COMPOSER_HOME` (its name in any case), else `%APPDATA%\Composer`, read directly by Python, no job (`config.json`, `COMPOSER_VENDOR_DIR` and `COMPOSER` are not read). Each key holding `/` of `require` in `<home>\composer.json` is a global package; a key without `/` (`php`, `ext-*`, `lib-*`, `composer-plugin-api`) is a platform requirement, no item. Its version is the non-blank string `version` of the entry of `<home>\vendor\composer\installed.json` (an object with a `packages` list, Composer 2, or a bare list, Composer 1) whose `name` equals it, case-folded; the other entries (dependencies) are no item. A global package with no such entry or no version (or with `installed.json` absent) is an item with status `unreadable`, counted in `managers.composer.unreadable`. composer and php never run. `empty` with the home absent (or `%APPDATA%` unset when `COMPOSER_HOME` does not name it: composer not present, `managers.composer.state` `not_present`), no `composer.json`, or no `require`; `read` with at least one item; `unreadable` when the home, `composer.json` or `installed.json` exists but could not be read, `composer.json` is not a JSON object or its `require` is not an object, or `installed.json` has neither shape (the previous baseline's items are kept, `from_baseline`, never `removed`) | `managers.composer`, the `composer` items of `packages`, the detail list `composer_packages` |
+| `go_binaries` | the programs `go install` put into the go bin folder, read directly by Python, no job (no `go` command runs). The bin folder is found as the go command finds it: `GOBIN`, else the first `;`-separated entry of `GOPATH` + `\bin`, else `%USERPROFILE%\go\bin`; each variable from the environment (its name in any case), and when it is blank there, from the go env file (`KEY=VALUE` lines, blank and `#` lines skipped): the path in `GOENV` when that is set and not `off`, else `%APPDATA%\go\env` (`GOENV` `off`, an unset `%APPDATA%` or a `GOENV` that does not expand: no file, like an absent one). Every file of the folder whose name ends in `.exe` (case ignored) is read in part: its PE headers, then the first 64 KiB of its data section (the first section whose characteristics, without the alignment bits, are initialized data + read + write), searched at 16-byte aligned offsets for the build information the Go linker embeds (`\xff Go buildinf:`, Go 1.18 and newer: flag `2`, two inline varint-length strings, the Go version and the module information, unwrapped from its 16-byte sentinels). From the module information, the `path` line gives `name`, the `mod` line `module` and `version` (as written, `(devel)` included); the Go version is `go_version`; the `dep` lines are not kept. An `.exe` without the build information, or that is no PE file, is no item and counts in `managers.go.other_files`; every other file is ignored. A program with the build information whose header is the pointer-based one of Go before 1.18, whose varint length runs past the bytes read, or whose module information has no `path` or `mod` line, and a file that cannot be read, is an item with status `unreadable`, `name` the file name without `.exe`, counted in `managers.go.unreadable`. `empty` with the folder holding no such program; `read` with at least one item; `unreadable` when the folder exists but could not be listed (the previous baseline's items are kept, `from_baseline`, never `removed`); the folder absent (or `%USERPROFILE%` unset when no variable names it): go not present, `managers.go.state` `not_present` | `managers.go`, the `go` items of `packages`, the detail list `go_binaries` |
 
 ## Summary fields
 
@@ -109,7 +110,7 @@ order:
 | `schema_version`, `skill`, `generated_at`, `elevated` | | shared contract |
 | `sources` | list | see "Sources" |
 | `baseline` | object | shared contract, "Baseline": `status` (`none`, `compared`, `unreadable`), `created_at`, `age_days`, `saved`, `reason`, `reference` (`latest` or the `--compare-to` value, e.g. `7d`) and `reference_file` (the history copy compared with, or `null`). `created_at` and `age_days` are those of the state compared with |
-| `comparison` | object | per source (`pip_packages`, `npm_packages`, `pipx_packages`, `uv_tools`, `conda_packages`, `winget_packages`, `vscode_extensions`, `dotnet_tools`, `nuget_packages`, `psgallery_modules`, `choco_packages`, `scoop_apps`, `vcpkg_packages`, `pnpm_packages`, `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages`, `composer_packages`): `compared`, `no_baseline` or `not_read` (shared contract). A first run is `no_baseline` and gives no changes. A `not_present` manager's source is `empty`, so it is `compared` (or `no_baseline`), never `not_read`: a manager read before and not present now gives one `removed` change per old item |
+| `comparison` | object | per source (`pip_packages`, `npm_packages`, `pipx_packages`, `uv_tools`, `conda_packages`, `winget_packages`, `vscode_extensions`, `dotnet_tools`, `nuget_packages`, `psgallery_modules`, `choco_packages`, `scoop_apps`, `vcpkg_packages`, `pnpm_packages`, `yarn_packages`, `bun_packages`, `cargo_packages`, `gem_packages`, `composer_packages`, `go_binaries`): `compared`, `no_baseline` or `not_read` (shared contract). A first run is `no_baseline` and gives no changes. A `not_present` manager's source is `empty`, so it is `compared` (or `no_baseline`), never `not_read`: a manager read before and not present now gives one `removed` change per old item |
 | `managers` | object | one entry per manager of `data/managers.json`, in its order; see "Managers" |
 | `counts` | object | `packages` (all packages, before the cut), `changes` (all changes, before the cut), and `added`, `removed`, `changed` (the changes of each kind) |
 | `truncated` | int | the `packages` items cut from the summary |
@@ -133,7 +134,7 @@ reads them). Every entry has `state`:
 | `state` | Meaning |
 |---|---|
 | `read` | a read manager with `status` `read` or `empty` (`count` `0` when nothing is there) |
-| `not_present` | npm, pipx, uv, conda, winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem or composer: none of the manager's disk locations exists (for npm: the global `node_modules` folder of the prefix read; for winget: `LocalState`, or `%LOCALAPPDATA%` is unset; for vscode: the extensions folder, or `%USERPROFILE%` is unset; for dotnet-tools: the tools folder `.dotnet\tools`; for nuget: the global packages folder; for both, or `%USERPROFILE%` is unset when no variable names the folder; for psgallery: none of the four module folders, each of them looked at, so never when the Documents folder could not be read; for choco: the root
+| `not_present` | npm, pipx, uv, conda, winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer or go: none of the manager's disk locations exists (for npm: the global `node_modules` folder of the prefix read; for winget: `LocalState`, or `%LOCALAPPDATA%` is unset; for vscode: the extensions folder, or `%USERPROFILE%` is unset; for dotnet-tools: the tools folder `.dotnet\tools`; for nuget: the global packages folder; for both, or `%USERPROFILE%` is unset when no variable names the folder; for psgallery: none of the four module folders, each of them looked at, so never when the Documents folder could not be read; for choco: the root
 (`ChocolateyInstall`, else `%ProgramData%\chocolatey`), or `%ProgramData%` is unset; for scoop:
 neither the user root nor the global root, both looked at, `looked_in` the two raw roots; for vcpkg: no
 root is named (no `VCPKG_ROOT`, and no `vcpkg.path.txt` or a blank one), or the root named does not
@@ -144,7 +145,9 @@ unset when no variable names it, `looked_in` the raw global folder; for cargo: t
 `%USERPROFILE%` is unset when no variable names it, `looked_in` the raw root; for composer: the home,
 or `%APPDATA%` is unset when `COMPOSER_HOME` does not name it, `looked_in` the raw home; for gem: no gem
 folder exists, `looked_in` the raw `GEM_HOME`, the `GEM_PATH` entries, the two user bases and each
-`<InstallLocation>\lib\ruby\gems`; never when the uninstall keys could not be read). The entry is `{"state": "not_present", "looked_in": [<raw paths>]}`; its source has status `empty`. Not `unreadable` (a location exists but could not be read) and not `read` with `count` `0` (a location exists and is empty) |
+`<InstallLocation>\lib\ruby\gems`; never when the uninstall keys could not be read; for go: the bin
+folder, or no variable names it and `%USERPROFILE%` is unset, `looked_in` the raw bin folder,
+`%USERPROFILE%\go\bin` for the default). The entry is `{"state": "not_present", "looked_in": [<raw paths>]}`; its source has status `empty`. Not `unreadable` (a location exists but could not be read) and not `read` with `count` `0` (a location exists and is empty) |
 | `unreadable` | a read manager with `status` `unreadable` |
 | `not_read` | a manager this skill does not read yet; the entry is `{"state": "not_read"}` and `not_checked` has the item `<name>`: "not read yet". It is never "not present" |
 
@@ -317,16 +320,26 @@ of every part, `null` while a part or the uninstall keys could not be read;
 version, `null` for `unreadable`. Not present, it is `{"state":
 "not_present", "looked_in": [<raw folders>]}`.
 
+`managers.go` (not `not_present`) is `{state, folder_from, count, unreadable,
+other_files}`: `folder_from` where the bin folder came from, `GOBIN` or
+`GOPATH` (the environment variable), `go env GOBIN` or `go env GOPATH` (the go
+env file) or `default` (`%USERPROFILE%\go\bin`); `count` the programs read
+(`0` when nothing is there), `null` for `unreadable`; `unreadable` the
+programs whose build information or file could not be read, `null` for
+`unreadable`; `other_files` the `.exe` files without Go build information (no
+item), `null` for `unreadable`. Not present, it is `{"state": "not_present",
+"looked_in": [<the raw bin folder>]}`.
+
 ## Packages (`k..`)
 
 `packages` is one flat list over the read managers: pip, npm, pipx, uv, conda,
-winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer, each by key. Ids `k<n>` are stable between runs (the id map), not places in
+winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer, go, each by key. Ids `k<n>` are stable between runs (the id map), not places in
 the list. A summary item:
 
 | Field | Meaning |
 |---|---|
 | `id` | `k<n>` |
-| `manager` | `pip`, `npm`, `pipx`, `uv`, `conda`, `winget`, `vscode`, `dotnet-tools`, `nuget`, `psgallery`, `choco`, `scoop`, `vcpkg`, `pnpm`, `yarn`, `bun`, `cargo`, `gem` or `composer` |
+| `manager` | `pip`, `npm`, `pipx`, `uv`, `conda`, `winget`, `vscode`, `dotnet-tools`, `nuget`, `psgallery`, `choco`, `scoop`, `vcpkg`, `pnpm`, `yarn`, `bun`, `cargo`, `gem`, `composer` or `go` |
 | `key` | see "Keys" |
 | `name`, `version` | as the metadata says (`Name`/`Version`, `name`/`version`); for a file that could not be read `version` is `null`, and `name` is `null` (pip) or the folder entry (npm) |
 | `python` | pip only: `<company>/<tag>` of the Python |
@@ -340,7 +353,8 @@ the list. A summary item:
 | `layout` | pnpm only: the label of the layout folder the global package was read from (`5`) |
 | `source_kind` | cargo only: the kind of source the crate was installed from, the text before the first `+` inside the parentheses of its `.crates.toml` key (`registry`, `sparse`, `git`, `path`), `null` when there is no `+`; the source URL is never stored |
 | `gem_dir` | gem only: the label of the gem folder the gem was read from (`ruby-3.3.0`, `GEM_HOME`); `versions_found` the distinct versions of its gemspec files, `version` the highest |
-| `folder` | pip: `install` or `user`; npm: the package folder (`<prefix>\node_modules\<name>`, the prefix raw); pipx: `<home>\venvs\<venv>` (the home raw); uv: `<tool folder>\<tool>` (raw); conda: `<prefix>\conda-meta` (the prefix as `environments.txt` writes it, an expanded path); winget: `%LOCALAPPDATA%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\<catalog folder>` (raw); vscode: `<extensions folder>\<relativeLocation>` (the folder raw: `VSCODE_EXTENSIONS` as set, or `%USERPROFILE%\.vscode\extensions`), `null` when the entry has no `relativeLocation`; the `name` of a vscode item is its id; dotnet-tools: `<tools>\.store\<id>` (raw: `DOTNET_CLI_HOME` as set + `\.dotnet\tools`, or `%USERPROFILE%\.dotnet\tools`); nuget: `<packages folder>\<id>` (raw: `NUGET_PACKAGES` as set, or `%USERPROFILE%\.nuget\packages`); the `name` of a dotnet-tools or nuget item is its id folder name; psgallery: `<module folder>\<module>` (raw: the Documents folder as the registry or the default writes it, or `%ProgramFiles%`), its `name` the `Name` of the file (the folder name when unreadable); choco: `<root>\lib\<folder>` (raw: `ChocolateyInstall` as set, or `%ProgramData%\chocolatey`), its `name` the nuspec `id` (the folder name when unreadable); scoop: `<root>\apps\<app>` (raw: `SCOOP` / `SCOOP_GLOBAL` as set, or `%USERPROFILE%\scoop` / `%ProgramData%\scoop`), its `name` the app folder name; vcpkg: `<root>\installed\<triplet>` (the root as `VCPKG_ROOT` or `vcpkg.path.txt` gives it), its `name` the `Package`; pnpm: `<home>\global\<layout>\node_modules\<name>` (the home raw: `PNPM_HOME` as set, or `%LOCALAPPDATA%\pnpm`), its `name` the `dependencies` key; yarn and bun: `<global folder>\node_modules\<name>` (the global folder raw: the variable as set, or the default), its `name` the `dependencies` key; cargo: the install root (raw: the variable as set, or `%USERPROFILE%\.cargo`), its `name` the text of the `.crates.toml` key before the first space, or `unparsed key <n>` for a key that could not be split and whose first word is not a crate name (the key table); composer: `<home>\vendor\<name>` (the home raw: `COMPOSER_HOME` as set, or `%APPDATA%\Composer`), its `name` the `require` key; gem: the gem folder (raw: the variable or uninstall-key value as set, or the default base, + `\<abi>`), its `name` the gemspec's name (the file name without `.gemspec` when unreadable) |
+| `module`, `go_version` | go only: the module path of the `mod` line (its version is `version`, `(devel)` as written) and the Go version that built the program (`go1.22.0`); `null` for an unreadable item |
+| `folder` | pip: `install` or `user`; npm: the package folder (`<prefix>\node_modules\<name>`, the prefix raw); pipx: `<home>\venvs\<venv>` (the home raw); uv: `<tool folder>\<tool>` (raw); conda: `<prefix>\conda-meta` (the prefix as `environments.txt` writes it, an expanded path); winget: `%LOCALAPPDATA%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\<catalog folder>` (raw); vscode: `<extensions folder>\<relativeLocation>` (the folder raw: `VSCODE_EXTENSIONS` as set, or `%USERPROFILE%\.vscode\extensions`), `null` when the entry has no `relativeLocation`; the `name` of a vscode item is its id; dotnet-tools: `<tools>\.store\<id>` (raw: `DOTNET_CLI_HOME` as set + `\.dotnet\tools`, or `%USERPROFILE%\.dotnet\tools`); nuget: `<packages folder>\<id>` (raw: `NUGET_PACKAGES` as set, or `%USERPROFILE%\.nuget\packages`); the `name` of a dotnet-tools or nuget item is its id folder name; psgallery: `<module folder>\<module>` (raw: the Documents folder as the registry or the default writes it, or `%ProgramFiles%`), its `name` the `Name` of the file (the folder name when unreadable); choco: `<root>\lib\<folder>` (raw: `ChocolateyInstall` as set, or `%ProgramData%\chocolatey`), its `name` the nuspec `id` (the folder name when unreadable); scoop: `<root>\apps\<app>` (raw: `SCOOP` / `SCOOP_GLOBAL` as set, or `%USERPROFILE%\scoop` / `%ProgramData%\scoop`), its `name` the app folder name; vcpkg: `<root>\installed\<triplet>` (the root as `VCPKG_ROOT` or `vcpkg.path.txt` gives it), its `name` the `Package`; pnpm: `<home>\global\<layout>\node_modules\<name>` (the home raw: `PNPM_HOME` as set, or `%LOCALAPPDATA%\pnpm`), its `name` the `dependencies` key; yarn and bun: `<global folder>\node_modules\<name>` (the global folder raw: the variable as set, or the default), its `name` the `dependencies` key; cargo: the install root (raw: the variable as set, or `%USERPROFILE%\.cargo`), its `name` the text of the `.crates.toml` key before the first space, or `unparsed key <n>` for a key that could not be split and whose first word is not a crate name (the key table); composer: `<home>\vendor\<name>` (the home raw: `COMPOSER_HOME` as set, or `%APPDATA%\Composer`), its `name` the `require` key; gem: the gem folder (raw: the variable or uninstall-key value as set, or the default base, + `\<abi>`), its `name` the gemspec's name (the file name without `.gemspec` when unreadable); go: the bin folder (raw: the variable or env-file value as set, or `%USERPROFILE%\go\bin`), its `name` the `path` line of the build information (the file name without `.exe` when unreadable) |
 | `unreadable`, `reason` | only when the metadata file could not be read: `true` and why |
 | `entry` | pip, unreadable only: the `dist-info` / `egg-info` entry |
 | `from_baseline` | `true` when the folder could not be read in this run (winget: the catalog could not be read, or had manifest rows without an id) and the item is the previous baseline's |
@@ -379,6 +393,7 @@ version it installed; the item's `version` is the highest of them).
 | `cargo_packages` | `cargo:<name>`, case-folded: the crate name of the `.crates.toml` key (`cargo:contoso-cli`); for a key that could not be split, its text before the first space when that is a crate name (letters, digits, `-`, `_`), else `unparsed key <n>` (`<n>` its place in `v1`), so a source URL never becomes a name. A second name differing only in case gets `~2`, `~3`... |
 | `gem_packages` | `gem:<label>\|<name>`, case-folded name: the gem folder's label and the gem name (`gem:ruby-3.3.0\|contoso`); for a gemspec that could not be read or gives no name and version, its file name without `.gemspec` (`gem:ruby-3.3.0\|litware-0.1`), unless that file name is `<name>-<digit>...` of a gem read in the same folder: then that gem's item is `unreadable` (its highest version is unknown, never an older one) and the file has no item of its own. A second name differing only in case gets `~2`, `~3`... |
 | `composer_packages` | `composer:<name>`, case-folded: the `require` key (`composer:contoso/cli`). A second name differing only in case gets `~2`, `~3`... |
+| `go_binaries` | `go:<file name without .exe>`, case-folded (`go:hello`): always known, also for an unreadable program; a renamed program is `removed` and `added` |
 
 ## Changes (`c..`)
 
@@ -398,11 +413,12 @@ version it installed; the item's `version` is the highest of them).
 | `layout` | `pnpm_packages` only: the item's layout label; the change's `source` stays the source name `pnpm_packages` |
 | `source_kind` | `cargo_packages` only: the item's `source_kind` |
 | `gem_dir` | `gem_packages` only: the item's gem folder label; the change's `source` stays the source name `gem_packages` |
+| `module`, `go_version` | `go_binaries` only: the item's `module` and `go_version` |
 | `version` | `added` and `removed` only: the version added or removed |
 | `fields` | `changed` only: `{version: {before, after}}` |
 
 Changes come by source (pip, npm, pipx, uv, conda, winget, vscode, dotnet-tools,
-nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer); within a source the order is
+nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer, go); within a source the order is
 added, removed, changed, then by key. Only a source whose `comparison` is
 `compared` gives changes. The compared field of every source is `version`;
 a field that either side names in `unread_fields` is not compared.
@@ -496,8 +512,13 @@ as without the flag.
 | `composer_packages` | the source is `unreadable`: the home, `composer.json` or `vendor\composer\installed.json` exists but could not be read, `composer.json` is not a JSON object or its `require` is not an object, or `installed.json` holds neither a `packages` list nor a list (the reason says which); `managers.composer.count` is `null` and the previous items are kept |
 | `composer_packages <name>` | that global package is not in `vendor\composer\installed.json` (or the file is absent), or its entry gives no version: its item is `unreadable` (no `changed` change), counted in `managers.composer.unreadable` |
 | `composer vendor-dir setting (config.json, COMPOSER_VENDOR_DIR) and COMPOSER` | `managers.composer.state` is `read` or `not_present`: "only <home>\vendor and composer.json are read" |
+| `go_binaries` | the source is `unreadable`: the bin folder exists but could not be listed; `managers.go.count` is `null` and the previous items are kept |
+| `<program>` | that program of the go bin folder (`<program>` its file name without `.exe`) has build information that is not read (pointer-based, before Go 1.18), whose varint length runs past the bytes read or without a `path` or `mod` line, or the file could not be read: its item is `unreadable` (no `changed` change), counted in `managers.go.unreadable` |
+| `go bin subfolders` | the bin folder holds subfolders (`go install` with another `GOOS`/`GOARCH` writes `bin\<goos>_<goarch>`): "<folder>: <names> not read" |
+| `GOPATH entries after the first` | `GOPATH` (environment or env file) has more than one `;`-separated entry: "go install writes only into the bin folder of the first entry" |
+| `go env file` | the go env file exists but could not be read: it is taken as empty, the reason names it |
 | `<manager name>` | every manager with `state` `not_read`: "not read yet". A `not_present` manager has no such item and no unreadable item |
-| `managers.json` | the data file could not be read: only the read managers (pip, npm, pipx, uv, conda, winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer) are listed under `managers`, the reason says why |
+| `managers.json` | the data file could not be read: only the read managers (pip, npm, pipx, uv, conda, winget, vscode, dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo, gem, composer, go) are listed under `managers`, the reason says why |
 | `baseline`, `reference baseline`, `baseline history`, `baseline save` | shared contract, "Baseline" |
 | `stable ids`, `stable ids save` | shared contract, "Ids" |
 | `summary budget` | the summary exceeds the budget after every package and change was cut |

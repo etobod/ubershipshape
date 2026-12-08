@@ -2,7 +2,7 @@
   {"name": "pip", "step": 1, "read": true},
   {"name": "npm", "step": 1, "read": true},
   {"name": "winget", "step": 1, "read": true},
-  {"name": "go", "step": 1, "read": false},
+  {"name": "go", "step": 1, "read": true},
   {"name": "vscode", "step": 1, "read": true},
   {"name": "dotnet-tools", "step": 2, "read": true},
   {"name": "nuget", "step": 2, "read": true},

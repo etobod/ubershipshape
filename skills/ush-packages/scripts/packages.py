@@ -122,7 +122,8 @@ READ_MANAGERS = {"pip": "pip_packages", "npm": "npm_packages", "pipx": "pipx_pac
                  "vcpkg": "vcpkg_packages", "pnpm": "pnpm_packages",
                  "yarn": "yarn_packages",
                  "bun": "bun_packages", "cargo": "cargo_packages",
-                 "gem": "gem_packages", "composer": "composer_packages"}
+                 "gem": "gem_packages", "composer": "composer_packages",
+                 "go": "go_binaries"}
 NOT_READ_YET = "not read yet"
 
 # The sources with items, compared with the baseline, in change order.
@@ -130,7 +131,7 @@ SOURCES = ("pip_packages", "npm_packages", "pipx_packages", "uv_tools", "conda_p
            "winget_packages", "vscode_extensions", "dotnet_tools", "nuget_packages",
            "psgallery_modules", "choco_packages", "scoop_apps", "vcpkg_packages",
            "pnpm_packages", "yarn_packages", "bun_packages", "cargo_packages",
-           "gem_packages", "composer_packages")
+           "gem_packages", "composer_packages", "go_binaries")
 READ_STATUSES = ("read", "empty")
 COMPARED_FIELDS = {source: ("version",) for source in SOURCES}
 CHANGE_ORDER = ("added", "removed", "changed")
@@ -629,6 +630,8 @@ class Collector:
         self.composer_summary = None
         # set by read_gem: the summary part managers.gem (without state)
         self.gem_summary = None
+        # set by collect_go: the summary part managers.go (without state)
+        self.go_summary = None
         # the managers none of whose disk locations exists (state not_present)
         self.not_present = set()
 
@@ -1003,6 +1006,13 @@ class Disk:
         if utf16_bom and data[:2] in (b"\xff\xfe", b"\xfe\xff"):
             return data.decode("utf-16")
         return data.decode("utf-8-sig")
+
+    def read_range(self, path, offset: int, size: int) -> bytes:
+        """At most ``size`` bytes of the file ``path`` from ``offset`` (fewer at its end),
+        opened read-only; ``OSError`` when it cannot be read."""
+        with open(path, "rb") as handle:
+            handle.seek(offset)
+            return handle.read(size)
 
     def documents_folder(self) -> str | None:
         """The raw (unexpanded) ``Personal`` value of ``HKCU\\...\\Explorer\\User Shell
@@ -3490,6 +3500,253 @@ def read_pnpm(col: Collector, previous: dict) -> tuple[str, dict]:
     return status, items
 
 
+# go: the programs `go install` put into the go bin folder, each read for the build
+# information the Go linker embeds (no go command runs).
+GO_SOURCE = "go_binaries"
+GO_ENV_DEFAULT = "%APPDATA%\\go\\env"
+GO_DEFAULT_BIN = "%USERPROFILE%\\go\\bin"
+GO_PATH_ENTRIES = ("GOPATH entries after the first",
+                   "go install writes only into the bin folder of the first entry")
+GO_SUBFOLDERS = "go bin subfolders"
+GO_ENV_FILE = "go env file"
+# debug/buildinfo of the Go toolchain: the magic, 16-byte aligned, in the first 64 KiB
+# of the data section; flag 2 means the two strings follow inline at offset 32.
+GO_MAGIC = b"\xff Go buildinf:"
+GO_ALIGN = 16
+GO_HEADER_SIZE = 32
+GO_SEARCH_SIZE = 64 * 1024
+GO_FLAG_INLINE = 2
+GO_INFO_SENTINEL = 16
+# A writable initialized-data section; the alignment bits (0x00F00000) are ignored.
+PE_DATA_SECTION = 0xC0000040
+PE_ALIGN_BITS = 0x00F00000
+PE_MAX_SECTIONS = 96
+
+
+class NotGoProgram(Exception):
+    """The file is no PE file, or holds no Go build information."""
+
+
+class GoInfoUnreadable(Exception):
+    """The file holds Go build information that cannot be read."""
+
+
+def go_env_file(col: Collector) -> dict:
+    """``{KEY: value}`` of the go env file: ``GOENV`` when set and not ``off``, else
+    ``%APPDATA%\\go\\env``. No file (absent, ``off`` or not expandable) is ``{}``; a file
+    that cannot be read is ``{}`` too, named in not_checked."""
+    raw = environment_value("GOENV")
+    if raw is not None and raw.casefold() == "off":
+        return {}
+    raw = raw or GO_ENV_DEFAULT
+    path = expand_path(raw)
+    if path is None:
+        return {}
+    try:
+        text = DISK.read_text(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        col.skip(GO_ENV_FILE, f"{raw} could not be read: {type(exc).__name__}: {exc}; "
+                              f"its GOBIN and GOPATH are not known")
+        return {}
+    values = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if value.strip():
+            values.setdefault(key.strip().upper(), value.strip())
+    return values
+
+
+def go_bin_folder(col: Collector) -> tuple[str, str]:
+    """``(raw bin folder, folder_from)``, as the go command finds it: ``GOBIN``, else
+    the first entry of ``GOPATH`` + ``\\bin``, else ``%USERPROFILE%\\go\\bin``; each
+    variable from the environment, else from the go env file (read only when needed)."""
+    env_file = None
+
+    def value(name):
+        nonlocal env_file
+        found = environment_value(name)
+        if found is not None:
+            return found, name
+        if env_file is None:
+            env_file = go_env_file(col)
+        return env_file.get(name), f"go env {name}"
+
+    gobin, folder_from = value("GOBIN")
+    if gobin is not None:
+        return gobin.rstrip("\\/") or gobin, folder_from
+    gopath, folder_from = value("GOPATH")
+    entries = [entry.strip() for entry in (gopath or "").split(";") if entry.strip()]
+    if not entries:
+        return GO_DEFAULT_BIN, "default"
+    if len(entries) > 1:
+        col.skip(*GO_PATH_ENTRIES)
+    return (entries[0].rstrip("\\/") or entries[0]) + "\\bin", folder_from
+
+
+def uvarint(data: bytes, offset: int) -> tuple[int, int]:
+    """``(value, next offset)`` of the unsigned varint at ``offset``; ``GoInfoUnreadable``
+    when it runs past ``data``."""
+    value, shift = 0, 0
+    while offset < len(data):
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, offset
+        shift += 7
+    raise GoInfoUnreadable("a varint length runs past the bytes read")
+
+
+def pe_data_section(path: str) -> bytes:
+    """The first 64 KiB of the data section of the PE file ``path``; ``NotGoProgram``
+    when it is no PE file or has no such section, ``OSError`` when it cannot be read."""
+    head = DISK.read_range(path, 0, 64)
+    if len(head) < 64 or head[:2] != b"MZ":
+        raise NotGoProgram
+    pe_offset = int.from_bytes(head[0x3C:0x40], "little")
+    coff = DISK.read_range(path, pe_offset, 24)
+    if len(coff) < 24 or coff[:4] != b"PE\0\0":
+        raise NotGoProgram
+    sections = int.from_bytes(coff[6:8], "little")
+    optional_size = int.from_bytes(coff[20:22], "little")
+    if not 0 < sections <= PE_MAX_SECTIONS:
+        raise NotGoProgram
+    table = DISK.read_range(path, pe_offset + 24 + optional_size, 40 * sections)
+    for start in range(0, len(table) - 39, 40):
+        entry = table[start:start + 40]
+        address = int.from_bytes(entry[12:16], "little")
+        raw_size = int.from_bytes(entry[16:20], "little")
+        raw_offset = int.from_bytes(entry[20:24], "little")
+        flags = int.from_bytes(entry[36:40], "little")
+        if address and raw_size and flags & ~PE_ALIGN_BITS == PE_DATA_SECTION:
+            return DISK.read_range(path, raw_offset, min(raw_size, GO_SEARCH_SIZE))
+    raise NotGoProgram
+
+
+def go_build_info(data: bytes) -> tuple[str, str]:
+    """``(Go version, module information)`` of the build information in ``data``;
+    ``NotGoProgram`` without the magic, ``GoInfoUnreadable`` when it is the
+    pointer-based header of Go before 1.18 or its strings run past ``data``."""
+    start = 0
+    while True:
+        found = data.find(GO_MAGIC, start)
+        if found < 0 or len(data) - found < GO_HEADER_SIZE:
+            raise NotGoProgram
+        if found % GO_ALIGN == 0:
+            break
+        start = (found + GO_ALIGN - 1) // GO_ALIGN * GO_ALIGN
+    header = data[found:]
+    if not header[len(GO_MAGIC) + 1] & GO_FLAG_INLINE:
+        raise GoInfoUnreadable("build information of Go before 1.18 (pointer-based) "
+                               "is not read")
+    strings, offset = [], GO_HEADER_SIZE
+    for _ in range(2):
+        size, offset = uvarint(header, offset)
+        if offset + size > len(header):
+            raise GoInfoUnreadable("a varint length runs past the bytes read")
+        strings.append(header[offset:offset + size])
+        offset += size
+    version, info = strings
+    if len(info) >= 2 * GO_INFO_SENTINEL + 1 and info[-GO_INFO_SENTINEL - 1] == 0x0A:
+        info = info[GO_INFO_SENTINEL:-GO_INFO_SENTINEL]
+    return (version.decode("utf-8", errors="replace"),
+            info.decode("utf-8", errors="replace"))
+
+
+def go_item(path: str, raw: str, file_name: str) -> dict:
+    """The item of the program ``file_name``: ``name`` its ``path`` line, ``module`` and
+    ``version`` its ``mod`` line, ``go_version``. ``NotGoProgram`` for a file without
+    Go build information; an item that cannot be read is ``unreadable``."""
+    stem = file_name[:-len(".exe")]
+    item = {"name": stem, "module": None, "version": None, "go_version": None,
+            "status": "read", "reason": None, "folder": raw}
+    try:
+        go_version, info = go_build_info(pe_data_section(f"{path}\\{file_name}"))
+        lines = [line.split("\t") for line in info.splitlines()]
+        main = next((line[1] for line in lines if line[0] == "path" and len(line) > 1),
+                    None)
+        module = next((line for line in lines if line[0] == "mod" and len(line) > 2), None)
+        if main is None or module is None:
+            raise GoInfoUnreadable("the module information has no path or mod line")
+    except GoInfoUnreadable as exc:
+        return unreadable_item(item, f"{raw}\\{file_name}: {exc}")
+    except OSError as exc:
+        return unreadable_item(item, (f"{raw}\\{file_name} could not be read: "
+                                      f"{type(exc).__name__}: {exc}"))
+    item.update(name=main, module=module[1], version=module[2], go_version=go_version)
+    return item
+
+
+def go_items(col: Collector, path: str, raw: str) -> tuple[dict, int]:
+    """``({key: item}, other_files)`` of the bin folder: each ``.exe`` file with Go build
+    information is an item (key ``go:<file name without .exe, case-folded>``); one
+    without counts in ``other_files``; subfolders are named once in not_checked."""
+    names = sorted(DISK.list_dir(path), key=str.casefold)
+    programs, subfolders = [], []
+    for name in names:
+        try:
+            is_file = DISK.is_file(f"{path}\\{name}")
+        except OSError:
+            is_file = True  # read below, so the error is named on the item
+        if not is_file:
+            subfolders.append(name)
+        elif name.casefold().endswith(".exe") and len(name) > len(".exe"):
+            programs.append(name)
+    if subfolders:
+        col.skip(GO_SUBFOLDERS, (f"{raw}: {', '.join(subfolders)} not read (programs "
+                                 f"built for another GOOS/GOARCH)"))
+    items, other_files = {}, 0
+    for number, name in enumerate(programs, 1):
+        progress.count(GO_SOURCE, number, len(programs))
+        try:
+            item = go_item(path, raw, name)
+        except NotGoProgram:
+            other_files += 1
+            continue
+        if item["status"] == "unreadable":
+            col.skip(item["name"], item["reason"])
+        stem = name[:-len(".exe")].casefold()
+        key, suffix = f"go:{stem}", 2
+        while key in items:
+            key, suffix = f"go:{stem}~{suffix}", suffix + 1
+        items[key] = item
+    return items, other_files
+
+
+def collect_go(col: Collector, previous: dict) -> tuple[str, dict]:
+    """The programs of the go bin folder (``go_bin_folder``). Key ``go:<file name without
+    .exe, case-folded>``; the part goes to ``col.go_summary``."""
+    progress.step(f"{GO_SOURCE} ...")
+    raw, folder_from = go_bin_folder(col)
+    path = expand_path(raw)
+    try:
+        present = folder_present(path)
+        if present:
+            items, other_files = go_items(col, path, raw)
+    except OSError as exc:
+        items = carry_source(col, GO_SOURCE, previous,
+                             f"{raw} could not be read: {type(exc).__name__}: {exc}")
+        col.go_summary = {"status": "unreadable", "folder_from": folder_from,
+                          "count": None, "unreadable": None, "other_files": None}
+        progress.step(f"{GO_SOURCE} failed")
+        return "unreadable", items
+    if not present:
+        status, items, col.go_summary = not_present(col, "go", GO_SOURCE, [raw])
+    else:
+        status = "read" if items else "empty"
+        col.record(GO_SOURCE, status, None)
+        count = sum(1 for item in items.values() if item["status"] == "read")
+        col.go_summary = {"status": status, "folder_from": folder_from, "count": count,
+                          "unreadable": len(items) - count, "other_files": other_files}
+    progress.step(f"{GO_SOURCE} done")
+    return status, items
+
+
 # --- managers ----------------------------------------------------------------
 def load_managers(path: Path) -> tuple[list | None, str | None]:
     """``(entries, None)`` of ``data/managers.json`` (``{name, step, read}`` each, in
@@ -3519,6 +3776,10 @@ def manager_state(status: str | None, present: bool = True) -> str:
     return "read" if status in READ_STATUSES else "unreadable"
 
 
+# Managers whose summary part has no status: their state says it all (plan 087).
+WITHOUT_STATUS = frozenset({"go"})
+
+
 def build_managers(col: Collector) -> dict:
     """``{name: entry}`` in the order of ``data/managers.json``: each read manager
     with its state and summary part (``{state: "not_present", looked_in}`` when none of
@@ -3534,7 +3795,8 @@ def build_managers(col: Collector) -> dict:
                   "vcpkg": col.vcpkg_summary, "pnpm": col.pnpm_summary,
                   "yarn": col.yarn_summary,
                   "bun": col.bun_summary, "cargo": col.cargo_summary,
-                  "gem": col.gem_summary, "composer": col.composer_summary}
+                  "gem": col.gem_summary, "composer": col.composer_summary,
+                  "go": col.go_summary}
     entries, reason = load_managers(MANAGERS_FILE)
     if entries is None:
         col.skip(MANAGERS_FILE.name, f"the managers not read by this skill are not "
@@ -3552,6 +3814,8 @@ def build_managers(col: Collector) -> dict:
                               "looked_in": part["looked_in"]}
         else:
             managers[name] = {"state": manager_state(part["status"]), **part}
+            if name in WITHOUT_STATUS:
+                del managers[name]["status"]
     return managers
 
 
@@ -3597,6 +3861,8 @@ def collect(run_ps, work: Path, stamp: str, previous: dict):
         col, previous.get("gem_packages") or {})
     statuses["composer_packages"], current["composer_packages"] = collect_composer(
         col, previous.get("composer_packages") or {})
+    statuses["go_binaries"], current["go_binaries"] = collect_go(
+        col, previous.get("go_binaries") or {})
     return statuses, current, col
 
 
@@ -3670,6 +3936,9 @@ def build_changes(previous: dict, current: dict, comparison: dict, numbering) ->
             elif source == "gem_packages":
                 # ``source`` stays the source name; the gem folder label is ``gem_dir``.
                 entry["gem_dir"] = item.get("gem_dir")
+            elif source == "go_binaries":
+                entry["module"] = item.get("module")
+                entry["go_version"] = item.get("go_version")
             if fields is not None:
                 entry["fields"] = fields
             else:
@@ -3683,7 +3952,7 @@ def build_changes(previous: dict, current: dict, comparison: dict, numbering) ->
 def build_packages(current: dict, numbering) -> list:
     """Every package of the read managers (pip, npm, pipx, uv, conda, winget, vscode,
     dotnet-tools, nuget, psgallery, choco, scoop, vcpkg, pnpm, yarn, bun, cargo,
-    gem, composer), each
+    gem, composer, go), each
     by key; ids ``k<n>`` from ``numbering``. The full item of the source, with ``manager`` and ``key``."""
     packages = []
     for manager, source in READ_MANAGERS.items():
@@ -3699,7 +3968,8 @@ def summary_package(item: dict) -> dict:
     (conda), the catalog label ``source`` (winget), ``versions_found`` (dotnet-tools,
     nuget, psgallery), ``module_folder`` and ``repository`` (psgallery), ``root`` and
     ``bucket`` (scoop), ``triplet`` (vcpkg), ``layout`` (pnpm), ``source_kind`` (cargo),
-    ``versions_found`` and ``gem_dir`` (gem) and ``folder``; ``unreadable`` and ``reason`` when its metadata could not be read, ``from_baseline`` when it was kept from the
+    ``versions_found`` and ``gem_dir`` (gem), ``module`` and ``go_version`` (go) and
+    ``folder``; ``unreadable`` and ``reason`` when its metadata could not be read, ``from_baseline`` when it was kept from the
     baseline because its folder could not be listed (winget: its catalog could not be
     read, or had rows without an id)."""
     out = {"id": item["id"], "manager": item["manager"], "key": item["key"],
@@ -3731,6 +4001,9 @@ def summary_package(item: dict) -> dict:
     elif item["manager"] == "gem":
         out["versions_found"] = item.get("versions_found")
         out["gem_dir"] = item.get("gem_dir")
+    elif item["manager"] == "go":
+        out["module"] = item.get("module")
+        out["go_version"] = item.get("go_version")
     out["folder"] = item.get("folder")
     if item.get("status") == "unreadable":
         out["unreadable"] = True

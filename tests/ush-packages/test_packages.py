@@ -42,6 +42,21 @@ def package_ids(summary):
     return {item["name"]: item["id"] for item in summary["packages"]}
 
 
+GO_FIELDS = ("name", "module", "version", "go_version")
+APPDATA = r"C:\Example\AppData\Roaming"
+GO_ENV_FILE = APPDATA + r"\go\env"
+USERPROFILE = r"C:\Example\Users\example-user"
+
+
+def go_fields(item):
+    return {key: item.get(key) for key in GO_FIELDS}
+
+
+def hello_binary(version="v1.2.3"):
+    return fixtures.go_binary("example.invalid/hello", "example.invalid/hello", version,
+                              "go1.22.0")
+
+
 class TestContract(unittest.TestCase):
     def setUp(self):
         self.data_dir = self.new_data_dir()
@@ -80,13 +95,15 @@ class TestContract(unittest.TestCase):
         names = manager_names()
         self.assertEqual(list(summary["managers"]), names)
         expected_states = {name: "not_present" for name in names}
-        expected_states.update(pip="read", go="not_read")
+        expected_states.update(pip="read")
         self.assertEqual({name: entry["state"] for name, entry in summary["managers"].items()},
                          expected_states)
-        self.assertEqual(
-            [entry["what"] for entry in summary["not_checked"]
-             if entry["reason"] == packages.NOT_READ_YET],
-            [name for name in names if name not in packages.READ_MANAGERS])
+        self.assertEqual(summary["managers"]["go"],
+                         {"state": "not_present", "looked_in": [r"%USERPROFILE%\go\bin"]})
+        self.assertEqual([entry for entry in summary["not_checked"]
+                          if entry["reason"] == packages.NOT_READ_YET], [])
+        self.assertEqual([entry for entry in summary["not_checked"]
+                          if entry["what"].startswith(("go", "Go"))], [])
         self.assertEqual(summary["packages"], [])
         self.assertEqual(summary["changes"], [])
         self.assertEqual(summary["counts"], {"packages": 0, "changes": 0, "added": 0,
@@ -214,6 +231,106 @@ class TestContract(unittest.TestCase):
                                       fixtures.FakePs(self), fixtures.FakeDisk(), environ)
         self.assertEqual(absent["managers"]["cargo"],
                          {"state": "not_present", "looked_in": [fixtures.CARGO_ROOT]})
+
+    def test_go_binaries(self):
+        gobin = r"C:\Example\go-bin"
+        environ = {"GOBIN": gobin}
+
+        def disk(version):
+            return fixtures.FakeDisk(binaries={
+                gobin + r"\hello.exe": hello_binary(version),
+                gobin + r"\legacy-tool.exe": fixtures.go_binary(
+                    "example.invalid/legacy", "example.invalid/legacy", "v0.9.0", "go1.17",
+                    inline=False),
+                gobin + r"\not-go.exe": fixtures.not_go_binary()})
+
+        first = fixtures.run_summary(self, packages, self.data_dir, fixtures.FakePs(self),
+                                     disk("v1.2.3"), environ)
+        self.assertEqual(first["managers"]["go"],
+                         {"state": "read", "folder_from": "GOBIN", "count": 1,
+                          "unreadable": 1, "other_files": 1})
+        self.assertEqual(statuses(first)["go_binaries"], "read")
+        self.assertEqual(sorted(item["name"] for item in first["packages"]),
+                         ["example.invalid/hello", "legacy-tool"])
+        hello = next(item for item in first["packages"]
+                     if item["name"] == "example.invalid/hello")
+        self.assertEqual(go_fields(hello),
+                         {"name": "example.invalid/hello", "module": "example.invalid/hello",
+                          "version": "v1.2.3", "go_version": "go1.22.0"})
+        self.assertEqual([entry["what"] for entry in first["not_checked"]
+                          if entry["what"] == "legacy-tool"], ["legacy-tool"])
+
+        second = fixtures.run_summary(self, packages, self.data_dir, fixtures.FakePs(self),
+                                      disk("v1.3.0"), environ, now=fixtures.LATER)
+        self.assertEqual(second["comparison"]["go_binaries"], "compared")
+        self.assertEqual([(change["name"], change["change"], change.get("module"),
+                           change.get("go_version")) for change in second["changes"]],
+                         [("example.invalid/hello", "changed", "example.invalid/hello",
+                           "go1.22.0")])
+        self.assertEqual(package_ids(second)["example.invalid/hello"],
+                         package_ids(first)["example.invalid/hello"])
+
+    def test_go_folder_from_env_file(self):
+        def run(environ, files=None, binaries=None, errors=None):
+            disk = fixtures.FakeDisk(files, errors=errors, binaries=binaries)
+            return fixtures.run_summary(self, packages, self.new_data_dir(),
+                                        fixtures.FakePs(self), disk,
+                                        {"APPDATA": APPDATA, "USERPROFILE": USERPROFILE,
+                                         **environ})
+
+        def where(summary):
+            go = summary["managers"]["go"]
+            return (go.get("state"), go.get("folder_from"), go.get("count"),
+                    sorted(item["name"] for item in summary["packages"]))
+
+        hello = ["example.invalid/hello"]
+
+        # GOPATH from the env file (no GOBIN or GOPATH in the environment).
+        gopath_file = r"C:\Example\gopath-from-file"
+        summary = run({}, files={GO_ENV_FILE: "# invented go env file\n\n"
+                                               f"GOPATH={gopath_file}\n"},
+                      binaries={gopath_file + r"\bin\hello.exe": hello_binary()})
+        self.assertEqual(where(summary), ("read", "go env GOPATH", 1, hello))
+
+        # GOPATH in the environment, GOBIN in the env file: the file's GOBIN wins.
+        gopath_env = r"C:\Example\gopath-env"
+        gobin_file = r"C:\Example\gobin-from-file"
+        other = fixtures.go_binary("example.invalid/other", "example.invalid/other",
+                                   "v2.0.0", "go1.22.0")
+        summary = run({"GOPATH": gopath_env}, files={GO_ENV_FILE: f"GOBIN={gobin_file}\n"},
+                      binaries={gobin_file + r"\hello.exe": hello_binary(),
+                                gopath_env + r"\bin\other.exe": other})
+        self.assertEqual(where(summary), ("read", "go env GOBIN", 1, hello))
+
+        # A GOPATH of two entries: the first one's bin is read, one not_checked line more.
+        first_entry = r"C:\Example\gopath-one"
+        binaries = {first_entry + r"\bin\hello.exe": hello_binary()}
+        single = run({"GOPATH": first_entry}, binaries=binaries)
+        double = run({"GOPATH": first_entry + r";C:\Example\gopath-two"}, binaries=binaries)
+        self.assertEqual(where(single), ("read", "GOPATH", 1, hello))
+        self.assertEqual(where(double), ("read", "GOPATH", 1, hello))
+        self.assertEqual(len(double["not_checked"]), len(single["not_checked"]) + 1)
+        for entry in single["not_checked"]:
+            self.assertIn(entry, double["not_checked"])
+
+        # An env file that cannot be read: one not_checked line, the default folder is read.
+        default_bin = {USERPROFILE + r"\go\bin\hello.exe": hello_binary()}
+        without_file = run({}, binaries=default_bin)
+        denied = PermissionError("access denied")
+        broken = run({}, files={GO_ENV_FILE: f"GOPATH={gopath_file}\n"},
+                     binaries=default_bin,
+                     errors={("read_text", GO_ENV_FILE): denied,
+                             ("read_range", GO_ENV_FILE): denied})
+        self.assertEqual(where(without_file), ("read", "default", 1, hello))
+        self.assertEqual(where(broken), ("read", "default", 1, hello))
+        self.assertEqual(len(broken["not_checked"]), len(without_file["not_checked"]) + 1)
+        for entry in without_file["not_checked"]:
+            self.assertIn(entry, broken["not_checked"])
+
+        # No env file and no default folder.
+        summary = run({})
+        self.assertEqual(summary["managers"]["go"],
+                         {"state": "not_present", "looked_in": [r"%USERPROFILE%\go\bin"]})
 
 
 class TestData(unittest.TestCase):
