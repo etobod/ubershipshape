@@ -19,13 +19,13 @@ written only when the user asks to undo, as its own file.
 The block comes only from a `--block` printer, a template in a `SKILL.md` or a
 repair plan, copied word for word, with every guard kept. Its `Set-Location`
 to the plugin root stays inside the file. The file always starts with the
-command that runs it, commented out, followed by two empty lines, so the user
-can run that line first in an editor such as PowerShell ISE (it allows
-scripts for that one window only) and then the file. Around the block, for
+command that allows scripts in that one window, commented out, followed by two
+empty lines, so the user can run that line first in an editor such as
+PowerShell ISE and then the whole file. Around the block, for
 `run-me-admin.ps1`:
 
 ```
-# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; <cwd>\run-me-admin.ps1
+# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
 
 # Shell: Windows PowerShell; starts itself as administrator, run it from a normal PowerShell
@@ -56,7 +56,7 @@ else. A refused UAC prompt starts nothing.
 For `run-me.ps1`:
 
 ```
-# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; <cwd>\run-me.ps1
+# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
 
 # Shell: normal (non-elevated) Windows PowerShell
@@ -141,9 +141,9 @@ One command line to type, and what the file does:
   returns at once, while the blocks may run for minutes.
 
 `-ExecutionPolicy Bypass` applies to that one process and changes no machine
-setting. The first line of the file is the other way: without `# `, typed or
-run in PowerShell or PowerShell ISE, it allows scripts in that window only
-(`-Scope Process`) and starts the file. Never run either file yourself.
+setting. The first line of the file is the other way: without `# `, run in
+PowerShell or PowerShell ISE, it allows scripts in that window only
+(`-Scope Process`); the user then runs the whole file. Never run either file yourself.
 
 ## After the run
 
