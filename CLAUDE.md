@@ -31,6 +31,11 @@ Never `python3` (a Microsoft Store stub that exits 0 silently) and never bare `r
   `run-me-admin.ps1` is `# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force`,
   followed by two empty lines, so the user can run that line first (e.g. in PowerShell ISE)
   and then the whole file. (user, 2026-12-08)
+- **No clicking instructions.** A change that a script can make goes straight into a
+  `run-me.ps1` / `run-me-admin.ps1`, also when no skill prints a block for it (then the
+  model writes the block itself, with copy and verify before anything irreversible); the user
+  is never given steps to click through in a GUI. Steps in words only for what no script can
+  do. (user, 2026-12-09)
 - **A window shows its progress.** Every `run-me.ps1` / `run-me-admin.ps1` and every script it
   runs tells the user what it is doing while it runs: a line when each step starts and ends,
   and a counter (`Write-Progress` or `n / total`) in any loop longer than a few seconds; a
