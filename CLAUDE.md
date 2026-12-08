@@ -27,6 +27,10 @@ Never `python3` (a Microsoft Store stub that exits 0 silently) and never bare `r
   elevates itself: run from a normal shell it starts itself again with `-Verb RunAs` (a UAC
   prompt, `-NoExit`) and stops; the user is never told to open an elevated shell first.
   (user, 2026-11-09)
+- **A run-me file starts with its own command.** The first line of every `run-me.ps1` /
+  `run-me-admin.ps1` is `# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; <cwd>\<file>`,
+  followed by two empty lines, so the user can run that line first (e.g. in PowerShell ISE)
+  and then the file. (user, 2026-12-08)
 - **A window shows its progress.** Every `run-me.ps1` / `run-me-admin.ps1` and every script it
   runs tells the user what it is doing while it runs: a line when each step starts and ends,
   and a counter (`Write-Progress` or `n / total`) in any loop longer than a few seconds; a
