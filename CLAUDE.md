@@ -50,6 +50,9 @@ Never `python3` (a Microsoft Store stub that exits 0 silently) and never bare `r
 - **The model never reads raw command output.** Scripts return a JSON summary on stdout and a
   detail file on disk. Every number in a report comes from the script's JSON, or is a count of
   the report's own items that `check_report.py` checks (e.g. the low items of the summary). (B-08, 054 A)
+  This rule is about what is read from this machine. A public answer from the internet (a
+  registry API, a web page) is not machine output: the model may read it directly.
+  (user, 2026-12-09)
 - **Empty is not unreadable.** Code distinguishes "read, nothing there" from "could not read"
   in the data structure, never collapses the second into the first, and reports what it could
   not read and why. (B-08)
