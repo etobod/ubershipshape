@@ -66,8 +66,8 @@ Not for: installing updates or a BIOS, running Windows Update, Office, Edge,
   of `data/sources.json` (`release-info`, `msrc`, `kev`, `release-health`)
   and WebSearch for
   the rest (the BIOS page of the manufacturer, a KB page). The one
-  exception is the winget and vscode package lookup, sent with
-  `Invoke-RestMethod` (next rule). No upload, no online tool that takes a
+  exception is the pip, pipx, uv, winget and vscode package lookup, sent
+  with `Invoke-RestMethod` (next rules). No upload, no online tool that takes a
   file; a query holds only the facts that the query rule below allows,
   and the one thing read from this machine beyond them is the package
   names of the package lookups (never their installed version).
@@ -77,10 +77,18 @@ Not for: installing updates or a BIOS, running Windows Update, Office, Edge,
   is saved with `-OutFile` into
   `<data dir>\work\advice-registry-<YYYYmmdd-HHMMSS>-<n>.json` (the UTC
   stamp of this run's findings file, `<n>` counting from 1), so a file of
-  an earlier run is never taken for today's answer. You never open or read
-  an `advice-registry` file: the script reads it (CLAUDE.md "The model never
-  reads raw command output"; see "Registry files" in
+  an earlier run is never taken for today's answer. The script reads the
+  `advice-registry` file, so you need not open it (see "Registry files" in
   `references/summary-contract.md`).
+- **A pip, pipx or uv package lookup uses `Invoke-RestMethod`** too: one
+  plain GET per package to the PyPI JSON API address of the `packages`
+  step, with the name exactly as in `package_lookups`, never a version.
+  Send it as it is: no browser impersonation, no other way past a bot
+  check. Read only `info.version` of the answer (e.g. a loop that prints
+  `<name> <info.version>` per package), never the whole answer into the
+  chat, and write it as the finding's `latest_version`. A request that
+  fails (an error, a 404) gives no finding: the package stays not checked,
+  and the `packages` reason names it.
 - **A winget id without a `.` is a Microsoft Store product id** of the
   `msstore` catalog and stays not checked, never sent to
   `microsoft/winget-pkgs`, which has no folder for it. The `packages`
@@ -265,9 +273,15 @@ Not for: installing updates or a BIOS, running Windows Update, Office, Edge,
      `manager` and `package` copied word for word from the
      `package_lookups` item (never the name the registry page shows: PyPI
      shows `typing-extensions` for an installed `typing_extensions`),
-     and the page as `url`. For pip, pipx, uv, npm and conda,
-     `latest_version` is the version the registry page names as the latest
-     release, as written there. For winget and vscode, pick the findings
+     and the page as `url`. For npm and conda, `latest_version` is the
+     version the registry page names as the latest release, as written
+     there.
+     - pip, pipx and uv: `Invoke-RestMethod -Uri 'https://pypi.org/pypi/<name>/json'`
+       (see the rules), `<name>` exactly as in `package_lookups`;
+       `latest_version` is `info.version` of the answer, as written there,
+       and `url` is that request address.
+
+     For winget and vscode, pick the findings
      file's UTC stamp now and save each answer with `Invoke-RestMethod`
      into `<data dir>\work\advice-registry-<YYYYmmdd-HHMMSS>-<n>.json`
      (see the rules); each request carries the package name exactly as in

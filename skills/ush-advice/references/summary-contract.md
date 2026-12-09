@@ -207,7 +207,7 @@ and no others:
 | `firmware` | `manufacturer`, `model`, `version` (texts), `release_date` (a date or `null`) |
 | `issue` | the common fields only |
 | `fault` | `fault` (the public fault text, e.g. `CM_PROB_FAILED_POST_START`), `source_item` (the skill and item id that found it, e.g. `ush-health h3`), `advice` (what the page says to do, in the user's language) (texts), `fix` (`available`: the page gives a fix that works today; `none_today`: the page says there is no fix yet; `unknown`: the page does not say) |
-| `package` | `manager` (`pip`, `npm`, `pipx`, `uv`, `conda`, `winget` or `vscode`), `package` (the name exactly as in `package_lookups`), `latest_version` (the version the registry page names as the latest release, as written there) (texts) for `pip`, `npm`, `pipx`, `uv` and `conda`; for `winget` and `vscode` `registry_file` instead (the bare name `advice-registry-<YYYYmmdd-HHMMSS>-<n>.json` of the saved registry answer in `<data dir>/work/`), never `latest_version` (see "Registry files") |
+| `package` | `manager` (`pip`, `npm`, `pipx`, `uv`, `conda`, `winget` or `vscode`), `package` (the name exactly as in `package_lookups`), `latest_version` (texts) for `pip`, `npm`, `pipx`, `uv` and `conda`: for `pip`, `pipx` and `uv` `info.version` of the PyPI JSON API answer, for `npm` and `conda` the version the registry page names as the latest release, as written there; for `winget` and `vscode` `registry_file` instead (the bare name `advice-registry-<YYYYmmdd-HHMMSS>-<n>.json` of the saved registry answer in `<data dir>/work/`), never `latest_version` (see "Registry files") |
 
 Any other shape, an unknown `kind`, a `fixed_build` of another form, a
 `fix` other than `available`, `none_today` or `unknown`, or a `manager`
@@ -292,7 +292,7 @@ the items have none of these fields and `package_counts` is `null`.
 ## Registry files
 
 A `winget` or `vscode` finding names in `registry_file` the registry's
-answer the model saved unread; `advice.py` reads it offline, after the
+answer the model saved; the script reads it: `advice.py` opens it offline, after the
 findings are compared and before the packages are matched, and gives the
 finding (detail file) `latest_version` and `registry`:
 
