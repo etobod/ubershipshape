@@ -86,9 +86,13 @@ Not for: installing updates or a BIOS, running Windows Update, Office, Edge,
   Send it as it is: no browser impersonation, no other way past a bot
   check. Read only `info.version` of the answer (e.g. a loop that prints
   `<name> <info.version>` per package), never the whole answer into the
-  chat, and write it as the finding's `latest_version`. A request that
+  chat, and write it as the finding's `latest_version`. In such a loop
+  each request runs in its own `try` with `-ErrorAction Stop` and its own
+  fresh variable, and a failure prints `<name> FAILED <error>`, so an
+  answer is never carried over to the next package. A request that
   fails (an error, a 404) gives no finding: the package stays not checked,
-  and the `packages` reason names it.
+  and `packages` is `partial`, with the reason naming the failed packages
+  and why.
 - **A winget id without a `.` is a Microsoft Store product id** of the
   `msstore` catalog and stays not checked, never sent to
   `microsoft/winget-pkgs`, which has no folder for it. The `packages`
