@@ -118,3 +118,7 @@ Polish. (B-12)
 
 ## Frontend
 <!-- Only for a project with a user interface; empty: none. The UI check command (masterskills scripts/ui_check.py, which fails on a defect and takes the screenshot), Screenshots: on or declined, References: on or off, the tokens file, the pages and the widths, e.g. 375, 768, 1440; Scene views: the project's own screenshot command for states an address cannot reach, or none; an optional design plugin and its review command. Plans prove UI milestones with them, loc-review runs the design review. -->
+
+## Tests
+<!-- How the plugin's tests relate to the project's own checks. -->
+- A project `qa-*` skill never checks what the plugin's part and e2e tests (the parts map of `loc/TEST-PLAN.md`) already cover: two tests of one thing cost twice and drift apart.
