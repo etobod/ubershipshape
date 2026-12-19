@@ -325,10 +325,15 @@ def update(previous: dict, programs: dict, links: list, presence: dict, admin: b
         if _present(presence, kind, trace_key):
             new.setdefault((kind, trace_key), {})[program] = linked_by
     for (kind, trace_key), linked in sorted(new.items()):
-        # An explicit link replaces the time links of the same trace.
+        # An explicit link replaces the time links of the same trace and keeps
+        # the day the trace appeared.
+        replaced = [today]
         for entry in entries.values():
+            replaced += [t["first_seen"] for t in entry["traces"]
+                         if t["key"] == trace_key and t["linked_by"] == TIME]
             entry["traces"] = [t for t in entry["traces"]
                                if not (t["key"] == trace_key and t["linked_by"] == TIME)]
+        appeared = min(replaced)
         owners = {key for key, entry in entries.items()
                   if any(t["key"] == trace_key for t in entry["traces"])}
         if kind == SHARED_KIND and (trace_key in shared or len(owners | set(linked)) > 1):
@@ -337,7 +342,7 @@ def update(previous: dict, programs: dict, links: list, presence: dict, admin: b
                 entry["traces"] = [t for t in entry["traces"] if t["key"] != trace_key]
             item = shared.get(trace_key)
             if item is None:
-                first = min([t["first_seen"] for t in moved] + [today])
+                first = min([t["first_seen"] for t in moved] + [appeared])
                 item = {"kind": kind, "key": trace_key, "linked_by": next(iter(linked.values())),
                         "programs": [], "first_seen": first, "present": True,
                         "gone_since": None, "seen_elevated": bool(admin)}
@@ -348,7 +353,7 @@ def update(previous: dict, programs: dict, links: list, presence: dict, admin: b
             if program in owners:
                 continue
             entries[program]["traces"].append(
-                {"kind": kind, "key": trace_key, "linked_by": linked_by, "first_seen": today,
+                {"kind": kind, "key": trace_key, "linked_by": linked_by, "first_seen": appeared,
                  "present": True, "gone_since": None, "seen_elevated": bool(admin)})
 
     if new_programs:

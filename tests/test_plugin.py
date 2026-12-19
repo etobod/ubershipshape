@@ -28,6 +28,7 @@ OPEN_ELEVATED = (
     "from an elevated windows powershell",
 )
 QUOTE_MARKS = ("`", '"', "\u201e", "\u201d")
+EXECUTION_POLICY_LINE = "# Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force"
 
 
 def read(path):
@@ -72,21 +73,58 @@ def section(text, heading):
     return "\n".join(lines[start:end])
 
 
+def frame_blocks(text):
+    """The run-me file frames of a run-me document text, by file name, lines as written."""
+    found = {}
+    for block in fences(text):
+        joined = "\n".join(block)
+        if "Start-Transcript" not in joined:
+            continue
+        name = "run-me-admin.ps1" if "run-me-admin.out.txt" in joined else "run-me.ps1"
+        found[name] = block
+    return found
+
+
 def frames():
     """The run-me file frames in run-me.md, by file name."""
-    found = {}
-    for block in fences(read(RUN_ME_DOC)):
-        text = "\n".join(block)
-        if "Start-Transcript" not in text:
-            continue
-        name = "run-me-admin.ps1" if "run-me-admin.out.txt" in text else "run-me.ps1"
-        found[name] = [line.strip() for line in block]
-    return found
+    return {name: [line.strip() for line in block]
+            for name, block in frame_blocks(read(RUN_ME_DOC)).items()}
+
+
+def frame_heads(text):
+    """The first three lines, unstripped, of each run-me frame of a run-me document text."""
+    return {name: block[:3] for name, block in frame_blocks(text).items()}
 
 
 def printed_texts():
     """The source of every skill script, where a block printer's header lives."""
     return "\n".join(read(path) for path in sorted(SKILLS.glob("*/scripts/*.py")))
+
+
+def quotes_printed_header(text, start, end, printed):
+    """Whether text[start:end] sits between two quote marks and what they enclose is
+    printed by a skill script (a block printer's header); printed is the scripts' source."""
+    left = max(text.rfind(mark, 0, start) for mark in QUOTE_MARKS)
+    right = min((i for i in (text.find(mark, end) for mark in QUOTE_MARKS) if i >= 0),
+                default=-1)
+    if left < 0 or right < 0:
+        return False
+    span = text[left + 1:right]
+    return bool(span) and span in printed
+
+
+def elevated_shell_phrases(documents, printed):
+    """The "<name>: <phrase>" list of OPEN_ELEVATED matches in the prose of each
+    (name, text) document that quotes_printed_header does not exempt."""
+    bad = []
+    for name, raw in documents:
+        text = prose(raw)
+        lowered = text.lower()
+        for phrase in OPEN_ELEVATED:
+            for match in re.finditer(re.escape(phrase), lowered):
+                if not quotes_printed_header(text, match.start(), match.end(), printed):
+                    bad.append(f"{name}: {phrase}")
+    return bad
 
 
 class TestRunMeElevation(unittest.TestCase):
@@ -175,29 +213,9 @@ class TestRunMeElevation(unittest.TestCase):
             {"same file again": True, "same command": True, "accept uac": True})
 
     def test_no_skill_tells_user_to_open_elevated_shell(self):
-        printed = printed_texts()
-
-        def quotes_printed_header(text, start, end):
-            # The phrase sits between two quote marks, and what they enclose is printed
-            # by a skill script (a block printer's header).
-            left = max(text.rfind(mark, 0, start) for mark in QUOTE_MARKS)
-            right = min((i for i in (text.find(mark, end) for mark in QUOTE_MARKS) if i >= 0),
-                        default=-1)
-            if left < 0 or right < 0:
-                return False
-            span = text[left + 1:right]
-            return bool(span) and span in printed
-
         docs = sorted(SKILLS.glob("*/SKILL.md")) + sorted(SKILLS.glob("*/references/*.md"))
-        bad = []
-        for path in docs:
-            text = prose(read(path))
-            lowered = text.lower()
-            for phrase in OPEN_ELEVATED:
-                for match in re.finditer(re.escape(phrase), lowered):
-                    if not quotes_printed_header(text, match.start(), match.end()):
-                        bad.append(f"{path.relative_to(ROOT).as_posix()}: {phrase}")
-        self.assertEqual(bad, [])
+        documents = [(path.relative_to(ROOT).as_posix(), read(path)) for path in docs]
+        self.assertEqual(elevated_shell_phrases(documents, printed_texts()), [])
 
     def test_skills_name_self_elevation(self):
         said = re.compile(r"run-me-admin\.ps1`?[^.]{0,20}?elevates itself[^.]{0,60}?uac prompt")
@@ -210,6 +228,36 @@ class TestRunMeElevation(unittest.TestCase):
         found = {name: bool(said.search(flat(read(SKILLS / f"ush-{name}" / "SKILL.md")).lower()))
                  for name in RERUN_SKILLS}
         self.assertEqual(found, {name: True for name in RERUN_SKILLS})
+
+
+class TestRunMeFirstLine(unittest.TestCase):
+    """AC-07 and AC-10 of loc/inbox/117-plan-1-medium-test-gaps-footprints-runme-writes.md,
+    written by loc-qa."""
+
+    def test_frames_start_with_execution_policy_line(self):
+        head = [EXECUTION_POLICY_LINE, "", ""]
+        self.assertEqual(frame_heads(read(RUN_ME_DOC)),
+                         {"run-me.ps1": head, "run-me-admin.ps1": head})
+        one_empty = f"```\n{EXECUTION_POLICY_LINE}\n\n# Shell: normal\nStart-Transcript\n```\n"
+        self.assertNotEqual(frame_heads(one_empty), {"run-me.ps1": head})
+
+    def test_elevated_shell_scan_exempts_only_quoted_printed_headers(self):
+        phrase = "open an elevated"
+        header = "Open an elevated Windows PowerShell and paste this block"
+        printed = f'print("# {header}")'
+        quoted = f'The printer starts its block with "{header}" as its first line.'
+        unquoted = "Then open an elevated shell and run the file."
+        unprinted = quoted.replace(header, "Open an elevated shell first")
+
+        def exempt(text):
+            start = text.lower().index(phrase)
+            return quotes_printed_header(text, start, start + len(phrase), printed)
+
+        self.assertEqual((exempt(quoted), exempt(unquoted), exempt(unprinted)),
+                         (True, False, False))
+        document = f"# Invented skill\n\n{quoted}\n\n{unquoted}\n"
+        self.assertEqual(elevated_shell_phrases([("invented/SKILL.md", document)], printed),
+                         [f"invented/SKILL.md: {phrase}"])
 
 
 if __name__ == "__main__":

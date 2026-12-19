@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -391,6 +392,250 @@ class TestFolderData(unittest.TestCase):
         counts = summary["component_counts"]
         self.assertEqual((counts["vendor_folders_matched"], counts["vendor_folders_unmatched"],
                           counts["vendor_folders_read"]), (1, 0, 1))
+
+
+PROFILE = ROOT / "skills" / "ush-inventory" / "data" / "report-profile.json"
+VENDOR_ROOT = r"C:\Invented\Root0"
+THIRD = datetime(2026, 3, 12, 9, 15, 0, tzinfo=timezone.utc)
+BASE = fixtures.win32_row("Example Base", "ExampleBase")
+NEW = fixtures.win32_row("Example New", "ExampleNew")
+FOLDER = "Fresh Folder"
+
+
+def footprint_trace(kind, key, linked_by, first_seen="2026-03-10"):
+    """A present trace of ``state/footprints.json`` as a normal run saves it."""
+    return {"kind": kind, "key": key, "linked_by": linked_by, "first_seen": first_seen,
+            "present": True, "gone_since": None, "seen_elevated": False}
+
+
+def contract_id_letters():
+    """``{section: id letter}`` of summary-contract.md "Summary fields": each table row
+    whose first cell is a backticked name and whose meaning says "ids `<letter>..`"."""
+    section = CONTRACT.read_text(encoding="utf-8").split("\n## Summary fields\n", 1)[1]
+    section = section.split("\n#", 1)[0]
+    return {name: letter for line in section.splitlines()
+            for name, letter in re.findall(r"^\| `(\w+)` \|.*\bids `([a-z])\.\.`", line)}
+
+
+def saved_footprints(data_dir):
+    return load_data(Path(data_dir) / "state" / "footprints.json")
+
+
+def traces_by_program(data):
+    return {entry["key"]: entry["traces"] for entry in data["entries"]}
+
+
+def vendor_key(name):
+    return "vendor_folder:" + f"{VENDOR_ROOT}\\{name}".casefold()
+
+
+class TestFootprints(unittest.TestCase):
+    """Criteria AC-01 to AC-06 and AC-11 to AC-13 of loc/inbox/117-plan-1-medium-test-gaps-footprints-runme-writes.md,
+    written by loc-qa."""
+
+    def setUp(self):
+        self.data_dir = self.new_data_dir()
+
+    def new_data_dir(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).absolute()
+
+    def run_with(self, data_dir, programs=(), rules=(), folders=None, now=fixtures.NOW):
+        """A run with the win32 ``programs``, the local firewall ``rules`` (their apps
+        answered as written) and, when ``folders`` is given, the first vendor root
+        ``VENDOR_ROOT`` holding those child folders; returns the summary."""
+        jobs = {"win32_programs": list(programs)}
+        if rules:
+            jobs["firewall_rules"] = [fixtures.firewall_row(rules)]
+            jobs["firewall_apps"] = fixtures.firewall_apps()
+        if folders is not None:
+            jobs["vendor_folders"] = fixtures.vendor_roots([(VENDOR_ROOT, folders)])
+        return fixtures.run_summary(self, inventory, data_dir, fixtures.FakePs(self, jobs), now)
+
+    def time_runs(self, data_dir, programs, folders):
+        """A first run with ``BASE`` and an empty vendor root, then a second run a day
+        later with ``programs`` and ``folders``; returns the second summary."""
+        self.run_with(data_dir, [BASE], folders=())
+        return self.run_with(data_dir, programs, folders=folders, now=fixtures.LATER)
+
+    def test_firewall_links_by_longest_folder(self):
+        programs = [
+            fixtures.win32_row("Example Tool", "ExampleTool",
+                               install_location=r"C:\Invented\Tool"),
+            fixtures.win32_row("Example Tool Bin", "ExampleToolBin",
+                               install_location=r"C:\Invented\Tool\bin"),
+            fixtures.win32_row("Example Root", "ExampleRoot", install_location="C:\\"),
+        ]
+        rules = [
+            fixtures.firewall_app_rule("{EXAMPLE-RULE-1}", "Example Bin Rule",
+                                       r"C:\Invented\Tool\bin\t.exe"),
+            fixtures.firewall_app_rule("{EXAMPLE-RULE-2}", "Example Sibling Rule",
+                                       r"C:\Invented\Tool2\t.exe"),
+            fixtures.firewall_app_rule("{EXAMPLE-RULE-3}", "Example Root Rule",
+                                       r"C:\Elsewhere\e.exe"),
+            fixtures.firewall_app_rule("{EXAMPLE-RULE-4}", "Example Unowned Rule",
+                                       r"D:\Other\o.exe"),
+        ]
+        self.run_with(self.data_dir, programs, rules)
+        data = saved_footprints(self.data_dir)
+        self.assertEqual(traces_by_program(data), {
+            "win32:hklm64:ExampleTool": [],
+            "win32:hklm64:ExampleToolBin": [footprint_trace(
+                "firewall_rules", "firewall:local:{EXAMPLE-RULE-1}", "path")],
+            "win32:hklm64:ExampleRoot": [],
+        })
+        self.assertEqual(data["shared"], [])
+
+    def test_vendor_folder_links_and_shared(self):
+        names = ("Solo Vendor", "Twin Vendor")
+        data = load_data(inventory.VENDOR_FOLDERS_FILE)
+        for name in names:
+            self.assertNotIn(name.casefold(), {n.casefold() for n in data["windows_names"]})
+            self.assertNotIn(name.casefold(), {n.casefold() for n in data["vendors"]})
+        solo, one, two = ("win32:hklm64:ExampleSolo", "win32:hklm64:ExampleTwinOne",
+                          "win32:hklm64:ExampleTwinTwo")
+        programs = [
+            fixtures.win32_row("Example Solo", "ExampleSolo",
+                               install_location=VENDOR_ROOT + r"\Solo Vendor\App"),
+            fixtures.win32_row("Example Twin One", "ExampleTwinOne",
+                               install_location=VENDOR_ROOT + r"\Twin Vendor\One"),
+            fixtures.win32_row("Example Twin Two", "ExampleTwinTwo",
+                               install_location=VENDOR_ROOT + r"\Twin Vendor\Two"),
+        ]
+        summary = self.run_with(self.data_dir, programs, folders=names)
+        saved = saved_footprints(self.data_dir)
+        self.assertEqual(traces_by_program(saved), {
+            solo: [footprint_trace("vendor_folders", vendor_key("Solo Vendor"),
+                                   "install_location")],
+            one: [],
+            two: [],
+        })
+        self.assertEqual(saved["shared"], [{
+            "kind": "vendor_folders", "key": vendor_key("Twin Vendor"),
+            "linked_by": "install_location", "programs": [one, two],
+            "first_seen": "2026-03-10", "present": True, "gone_since": None,
+            "seen_elevated": False}])
+        self.assertEqual(summary["footprint_counts"]["shared"], 1)
+
+    def test_time_link_then_explicit_link(self):
+        base, new, folder_key = "win32:hklm64:ExampleBase", "win32:hklm64:ExampleNew", \
+            vendor_key(FOLDER)
+        summary = self.time_runs(self.data_dir, [BASE, NEW], [FOLDER])
+        self.assertEqual(traces_by_program(saved_footprints(self.data_dir)), {
+            base: [],
+            new: [footprint_trace("vendor_folders", folder_key, "time", "2026-03-11")],
+        })
+        self.assertEqual(summary["footprint_time_links"], [{
+            "id": "t1", "program": new, "name": "Example New", "kind": "vendor_folders",
+            "trace_name": FOLDER, "first_seen": "2026-03-11"}])
+        self.assertEqual(summary["footprint_counts"], {
+            "programs": 2, "programs_gone": 0, "traces": 0, "traces_present": 0,
+            "shared": 0, "gone_with_present_traces": 0, "time_links": 1,
+            "time_links_present": 1})
+
+        located = fixtures.win32_row("Example New", "ExampleNew",
+                                     install_location=f"{VENDOR_ROOT}\\{FOLDER}\\App")
+        summary = self.run_with(self.data_dir, [BASE, located], folders=[FOLDER], now=THIRD)
+        # AC-11: the time trace goes; the explicit link keeps the day the trace appeared.
+        self.assertEqual(traces_by_program(saved_footprints(self.data_dir)), {
+            base: [],
+            new: [footprint_trace("vendor_folders", folder_key, "install_location",
+                                  "2026-03-11")],
+        })
+        self.assertEqual(summary["footprint_counts"], {
+            "programs": 2, "programs_gone": 0, "traces": 1, "traces_present": 1,
+            "shared": 0, "gone_with_present_traces": 0, "time_links": 0,
+            "time_links_present": 0})
+        self.assertEqual(summary["footprint_time_links"], [])
+
+    def test_time_link_then_shared(self):
+        # AC-13: a folder that is a time trace and later holds two programs' locations
+        # is saved once in shared, with the date the folder appeared (the second run).
+        base, new, folder_key = "win32:hklm64:ExampleBase", "win32:hklm64:ExampleNew", \
+            vendor_key(FOLDER)
+        self.time_runs(self.data_dir, [BASE, NEW], [FOLDER])
+        self.assertEqual(traces_by_program(saved_footprints(self.data_dir))[new],
+                         [footprint_trace("vendor_folders", folder_key, "time", "2026-03-11")])
+
+        located = [
+            fixtures.win32_row("Example Base", "ExampleBase",
+                               install_location=f"{VENDOR_ROOT}\\{FOLDER}\\Base"),
+            fixtures.win32_row("Example New", "ExampleNew",
+                               install_location=f"{VENDOR_ROOT}\\{FOLDER}\\App"),
+        ]
+        self.run_with(self.data_dir, located, folders=[FOLDER], now=THIRD)
+        saved = saved_footprints(self.data_dir)
+        self.assertEqual(traces_by_program(saved), {base: [], new: []})
+        self.assertEqual(saved["shared"], [{
+            "kind": "vendor_folders", "key": folder_key, "linked_by": "install_location",
+            "programs": [base, new], "first_seen": "2026-03-11", "present": True,
+            "gone_since": None, "seen_elevated": False}])
+
+    def test_time_link_clean(self):
+        for label, programs, folders in (("folder only", [BASE], [FOLDER]),
+                                         ("program only", [BASE, NEW], [])):
+            with self.subTest(label):
+                data_dir = self.new_data_dir()
+                summary = self.time_runs(data_dir, programs, folders)
+                traces = [t for e in saved_footprints(data_dir)["entries"] for t in e["traces"]]
+                self.assertEqual(traces, [])
+                self.assertEqual(summary["footprint_time_links"], [])
+
+    def test_unreadable_footprints_left_as_they_were(self):
+        for label, text in (("not JSON", '{"schema_version": 2, "entries": ['),
+                            ("time trace in shared",
+                             json.dumps(fixtures.footprints_time_in_shared()))):
+            with self.subTest(label):
+                data_dir = self.new_data_dir()
+                path = fixtures.write_footprints(data_dir, text)
+                before = path.read_bytes()
+                summary = self.run_with(data_dir, [BASE])
+                self.assertEqual((summary["footprint_counts"], summary["footprint_time_links"]),
+                                 (None, None))
+                self.assertEqual(len(not_checked_for(summary, "state/footprints.json")), 1)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_first_run_creates_footprints(self):
+        path = self.data_dir / "state" / "footprints.json"
+        self.assertFalse(path.exists())
+        programs = [fixtures.win32_row("Example Tool", "ExampleTool",
+                                       install_location=r"C:\Invented\Tool")]
+        rules = [fixtures.firewall_app_rule("{EXAMPLE-RULE-1}", "Example Tool Rule",
+                                            r"C:\Invented\Tool\t.exe")]
+        summary = self.run_with(self.data_dir, programs, rules)
+        self.assertTrue(path.is_file())
+        self.assertEqual(traces_by_program(saved_footprints(self.data_dir)), {
+            "win32:hklm64:ExampleTool": [footprint_trace(
+                "firewall_rules", "firewall:local:{EXAMPLE-RULE-1}", "path")]})
+        self.assertEqual(summary["footprint_counts"], {
+            "programs": 1, "programs_gone": 0, "traces": 1, "traces_present": 1,
+            "shared": 0, "gone_with_present_traces": 0, "time_links": 0,
+            "time_links_present": 0})
+        self.assertEqual(summary["footprint_time_links"], [])
+
+    def test_report_profile_matches(self):
+        profile = load_data(PROFILE)
+        letters = contract_id_letters()
+        self.assertEqual(set(profile["detail_sections"]), set(inventory.DETAIL_SECTIONS))
+        self.assertEqual(set(letters), set(inventory.DETAIL_SECTIONS))
+        # The profile pairs each detail section with the id letter at the same place.
+        self.assertEqual(len(profile["id_letters"]), len(profile["detail_sections"]))
+        self.assertEqual(dict(zip(profile["detail_sections"], profile["id_letters"])), letters)
+        self.assertEqual([(cut["list"], cut["prefix"]) for cut in profile["truncated"]
+                          if letters.get(cut["list"]) != cut["prefix"]], [])
+        summary = self.run_with(self.data_dir, [BASE], folders=[FOLDER])
+        self.assertEqual([key for key in profile["required_keys"] if key not in summary], [])
+        # AC-12: each item id of a filled detail section is the profile's letter of that
+        # section and a number; the program and the unowned folder fill two sections.
+        detail = load_data(summary["detail_file"])
+        letter_of = dict(zip(profile["detail_sections"], profile["id_letters"]))
+        filled = {name: [item["id"] for item in detail[name]]
+                  for name in inventory.DETAIL_SECTIONS if detail[name]}
+        self.assertLessEqual({"programs", "vendor_folders"}, set(filled))
+        self.assertEqual({name: [i for i in ids if not re.fullmatch(rf"{letter_of[name]}\d+", i)]
+                          for name, ids in filled.items()},
+                         {name: [] for name in filled})
 
 
 if __name__ == "__main__":

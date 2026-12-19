@@ -834,8 +834,10 @@ as version 2.
   ownership is unknown (`own` `null`). It says only that the two
   appeared together: it is not confirmed, never shared, counted apart
   (`time_links`, `time_links_present`), never a leftover, and goes as soon as
-  the same trace key gets an explicit link. Present time traces are listed
-  in the summary's `footprint_time_links`.
+  the same trace key gets an explicit link. When an explicit link replaces a
+  time trace of the same key, the explicit trace's `first_seen` is the time
+  trace's `first_seen` (the day the trace appeared), not the day the link was
+  found. Present time traces are listed in the summary's `footprint_time_links`.
 - `last_run` holds the kinds (and `programs`) this run read in full:
   `present` the keys seen, `within` the key prefixes the kind covers
   (`null`: all of them). A kind with a key or a whole source not read is left

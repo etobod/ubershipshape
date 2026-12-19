@@ -113,9 +113,50 @@ def firewall_rule(value_name, rule_name, fields=()):
             "data": f"v2.33|Action=Allow|Active=TRUE|Dir=In|Name={rule_name}|{extra}"}
 
 
+def firewall_app_rule(value_name, rule_name, app):
+    """One value of a firewall rule store with the program field ``App=<app>``
+    (``app`` an invented path such as ``r"C:\\Invented\\Tool\\t.exe"``)."""
+    return {"name": value_name,
+            "data": f"v2.33|Action=Allow|Active=TRUE|Dir=In|App={app}|Name={rule_name}|"}
+
+
+def firewall_apps(expanded=None):
+    """The answer of the firewall_apps job: every app of its input file answered with
+    ``{app, exists: true, expanded}``, ``expanded`` taken from the map ``expanded``
+    (keyed by the app as written) or, when absent, the app itself."""
+    expanded = expanded or {}
+
+    def answer(out_path):
+        return [{"app": app, "exists": True, "expanded": expanded.get(app, app)}
+                for app in input_rows(out_path)["apps"]]
+    return answer
+
+
 def firewall_row(rules, store="local"):
     """One row of the firewall_rules job: a store and its rule values."""
     return {"store": store, "values": list(rules)}
+
+
+def write_footprints(data_dir, text):
+    """Write ``text`` as it is to ``<data_dir>/state/footprints.json``; returns the path."""
+    path = Path(data_dir) / "state" / "footprints.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+def footprints_time_in_shared():
+    """A footprints content with one entry and a ``time`` trace in ``shared``: every field
+    is well formed, but a time link is never shared, so ``footprints.check`` rejects it."""
+    trace = {"kind": "vendor_folders", "key": r"vendor_folder:c:\invented\vendor",
+             "first_seen": "2026-03-01", "present": True, "gone_since": None,
+             "seen_elevated": False}
+    return {"schema_version": 2,
+            "entries": [{"key": "win32:hklm64:InventedTool", "name": "Invented Tool",
+                         "first_seen": "2026-03-01", "gone_since": None, "traces": []}],
+            "shared": [dict(trace, linked_by="time",
+                            programs=["win32:hklm64:InventedTool"])],
+            "last_run": {}}
 
 
 def pnputil_row(root):
