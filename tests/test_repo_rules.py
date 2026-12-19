@@ -40,6 +40,9 @@ PROFILE = re.compile(r"C:" + SEP + r"Users" + SEP + r"([A-Za-z0-9._-]+)( Users)?
                      re.IGNORECASE)
 SHARED_PROFILES = {"public", "default", "all users"}
 
+# Claude Code drops a skill whose front-matter description is longer than this, silently.
+DESCRIPTION_CAP = 1024
+
 
 def repo_files():
     """Paths git knows, relative and with forward slashes, that exist on disk."""
@@ -201,6 +204,12 @@ class RepoRulesTest(unittest.TestCase):
                 bad.append(f"{name}:{number}: no description")
             elif description[0] not in "\"'" and ": " in description:
                 bad.append(f"{name}:{number}: unquoted description holds ': '")
+            text = description
+            if len(text) >= 2 and text[0] in "\"'" and text[-1] == text[0]:
+                text = text[1:-1]
+            if len(text) > DESCRIPTION_CAP:
+                bad.append(f"{name}:{number}: description is {len(text)} characters, "
+                           f"over {DESCRIPTION_CAP}")
         self.assertEqual(bad, [])
 
     def test_data_files_parse(self):
